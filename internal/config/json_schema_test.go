@@ -48,7 +48,7 @@ const (
 	jsonSchemaPortPattern     = `^.*:[1-9][0-9]{0,4}$`
 	jsonSchemaListenPattern   = `^(unix:.+|.*:[1-9][0-9]{0,4})$`
 	jsonSchemaHeaderPattern   = "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
-	jsonSchemaRuleNamePattern = "^[a-z0-9-]{1,63}$"
+	jsonSchemaRuleNamePattern = "^[a-z][a-z0-9-]{0,62}$"
 	jsonSchemaSetNamePattern  = "^[a-z][a-z0-9_]{0,62}$"
 	jsonSchemaFieldPattern    = "^[a-z][a-z0-9_]{0,62}$"
 )
@@ -137,7 +137,7 @@ var jsonSchemaNotes = map[string]jsonSchemaNote{
 	"policy.deny_response.body":       {doc: "The body of a denial, at most 8 KiB. Envoy adds content-type: text/plain to a body when the headers have no content-type."},
 	"policy.deny_response.headers":    {doc: "The headers of a denial, by name. A header that Envoy sets itself or that describes the connection, such as content-length, is not allowed."},
 	"policy.rules":                    {doc: "The rules, evaluated in order: the first whose condition is true decides. At most 1000.", maxItems: MaxRules},
-	"policy.rules[].name":             {doc: "The name of the rule: lowercase letters, digits and hyphens, at most 63 characters, unique. default is reserved.", required: true, pattern: jsonSchemaRuleNamePattern},
+	"policy.rules[].name":             {doc: "The name of the rule: lowercase letters, digits and hyphens, starting with a letter, at most 63 characters, unique. default is reserved.", required: true, pattern: jsonSchemaRuleNamePattern},
 	"policy.rules[].description":      {doc: "A description of the rule, at most 1024 bytes."},
 	"policy.rules[].when":             {doc: "The condition of the rule, a CEL expression whose result is a bool. Without it, the rule matches every request."},
 	"policy.rules[].action":           {doc: "What the rule does with the requests it matches.", required: true, enum: []string{ActionAllow, ActionDeny}},
@@ -719,6 +719,7 @@ client_ip:
 policy:
   default_action: deny
 `,
+		"shortest and longest rule names": "policy: {default_action: deny, rules: [{name: a, action: deny, when: \"false\"}, {name: a" + strings.Repeat("-0", 31) + ", action: allow}]}\n",
 		"values from the environment": `
 server:
   listen: ${LISTEN}
@@ -815,6 +816,9 @@ func TestJSONSchemaRejectsInvalidConfigurations(t *testing.T) {
 		"rules not a list":             "policy: {default_action: deny, rules: {}}\n",
 		"rule without a name":          "policy: {default_action: deny, rules: [{action: deny}]}\n",
 		"rule name":                    "policy: {default_action: deny, rules: [{name: Office, action: deny}]}\n",
+		"rule name, digit first":       "policy: {default_action: deny, rules: [{name: 1-office, action: deny}]}\n",
+		"rule name, hyphen":            "policy: {default_action: deny, rules: [{name: \"-\", action: deny}]}\n",
+		"rule name too long":           "policy: {default_action: deny, rules: [{name: " + strings.Repeat("a", 64) + ", action: deny}]}\n",
 		"unknown rule key":             "policy: {default_action: deny, rules: [{name: r, action: deny, then: x}]}\n",
 		"rule action":                  "policy: {default_action: deny, rules: [{name: r, action: block}]}\n",
 		"rule status":                  "policy: {default_action: deny, rules: [{name: r, action: deny, response: {status: 200}}]}\n",

@@ -479,8 +479,11 @@ func TestInvalidPolicies(t *testing.T) {
 		{"rule not a mapping", deny + "  rules: [r]\n", "policy.rules[0] (line 3, column 11): expected a mapping"},
 		{"unknown rule key", rule("      then: deny\n"), "policy.rules[0].then (line 6, column 7): unknown key"},
 		{"missing name", deny + "  rules:\n    - action: deny\n", "policy.rules[0].name (line 4, column 7): required"},
-		{"name", deny + "  rules:\n    - name: Office\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected lowercase letters, digits and hyphens, at most 63 characters"},
-		{"long name", deny + "  rules:\n    - name: " + strings.Repeat("a", 64) + "\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected lowercase letters, digits and hyphens, at most 63 characters"},
+		{"name", deny + "  rules:\n    - name: Office\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected a name of lowercase letters, digits and hyphens that starts with a letter, at most 63 characters"},
+		{"name starting with a digit", deny + "  rules:\n    - name: 1-office\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected a name of lowercase letters, digits and hyphens that starts with a letter, at most 63 characters"},
+		{"name starting with a hyphen", deny + "  rules:\n    - name: -office\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected a name of lowercase letters, digits and hyphens that starts with a letter, at most 63 characters"},
+		{"hyphen name", deny + "  rules:\n    - name: \"-\"\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected a name of lowercase letters, digits and hyphens that starts with a letter, at most 63 characters"},
+		{"long name", deny + "  rules:\n    - name: " + strings.Repeat("a", 64) + "\n      action: deny\n", "policy.rules[0].name (line 4, column 13): expected a name of lowercase letters, digits and hyphens that starts with a letter, at most 63 characters"},
 		{"reserved name", deny + "  rules:\n    - name: default\n      action: deny\n", "policy.rules[0].name (line 4, column 13): default is reserved for the decision of policy.default_action"},
 		{"repeated name", rule("      when: request.host == \"a.example.com\"\n    - name: r\n      action: allow\n"), "policy.rules[1].name (line 7, column 13): the name of policy.rules[0] is repeated"},
 		{"description", deny + "  rules:\n    - name: r\n      description: " + strings.Repeat("a", MaxDescriptionBytes+1) + "\n      action: deny\n", "policy.rules[0].description (line 5, column 20): longer than 1024 bytes"},
@@ -519,6 +522,13 @@ func TestInvalidPolicies(t *testing.T) {
 		deny + "  rules:\n    - name: a\n      action: deny\n      mode: audit\n    - name: b\n      action: allow\n",
 	} {
 		mustParse(t, yaml, nil)
+	}
+	// A rule name starts with a lowercase letter, then lowercase letters,
+	// digits and hyphens, up to 63 characters.
+	for _, name := range []string{"a", "office-2", "a" + strings.Repeat("-0", 31)} {
+		t.Run(name, func(t *testing.T) {
+			mustParse(t, deny+"  rules:\n    - name: "+name+"\n      action: deny\n", nil)
+		})
 	}
 }
 

@@ -15,8 +15,9 @@ import (
 	"github.com/gtriggiano/tessera/internal/expr"
 )
 
-// ruleNameRE is the form of a rule name: it is a label value of metrics.
-var ruleNameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+// ruleNameRE is the form of a rule name, which is a label value of metrics:
+// it starts with a letter, so no rule is named -.
+var ruleNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // DefaultRule names the decision of policy.default_action, where a rule name
 // would be: no rule can take it.
@@ -182,7 +183,7 @@ func (c *Config) validateRule(env *expr.Env, i int, names map[string]int, used *
 	case !c.present(path + ".name"):
 		return c.err(path+".name", "required")
 	case len(r.Name) > MaxRuleNameLength || !ruleNameRE.MatchString(r.Name):
-		return c.err(path+".name", "expected lowercase letters, digits and hyphens, at most "+strconv.Itoa(MaxRuleNameLength)+" characters")
+		return c.err(path+".name", "expected a name of lowercase letters, digits and hyphens that starts with a letter, at most "+strconv.Itoa(MaxRuleNameLength)+" characters")
 	case r.Name == DefaultRule:
 		return c.err(path+".name", "default is reserved for the decision of policy.default_action")
 	}

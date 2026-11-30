@@ -679,7 +679,7 @@ How tessera decides. tessera evaluates the rules in the order of [`policy.rules`
 | [`policy.deny_response.body`](#policy-deny-response-body) | string | `""` | at most 8 KiB |
 | [`policy.deny_response.headers`](#policy-deny-response-headers) | mapping of strings | `{}` | header names and values |
 | [`policy.rules`](#policy-rules) | list | `[]` | at most 1000 rules |
-| [`policy.rules[].name`](#policy-rules-name) | string | required | lowercase letters, digits and hyphens; unique, at most 63 characters, not `default` |
+| [`policy.rules[].name`](#policy-rules-name) | string | required | lowercase letters, digits and hyphens, starting with a letter; unique, at most 63 characters, not `default` |
 | [`policy.rules[].description`](#policy-rules-description) | string | `""` | at most 1024 bytes |
 | [`policy.rules[].action`](#policy-rules-action) | string | required | `allow`, `deny` |
 | [`policy.rules[].mode`](#policy-rules-mode) | string | `enforce` | `enforce`, `audit` |
@@ -780,7 +780,7 @@ A policy has at most 1000 rules, so that the work of one decision stays bounded.
 
 **Type:** string\
 **Default:** required\
-**Allowed:** lowercase letters, digits and hyphens; unique, at most 63 characters, not `default`
+**Allowed:** lowercase letters, digits and hyphens, starting with a letter; unique, at most 63 characters, not `default`
 
 The name of the rule, which the decisions report. `default` names the decision of `policy.default_action`, and no rule can take it.
 
