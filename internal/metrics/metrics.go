@@ -75,7 +75,8 @@ type Metrics struct {
 // from the configuration and fixed sets only, so the number of series
 // depends on the configuration alone. The metrics of the cache of the
 // user-agent analysis, which exist only when it has a cache, are read from
-// it at each scrape.
+// it at each scrape. The custom metrics of p are not here: Register adds
+// their collector.
 func New(build BuildInfo, configHash string, p engine.Policy, declared []sets.Declaration, databases []enrichment.Kind, userAgent *useragent.Analyzer) *Metrics {
 	reg := prometheus.NewRegistry()
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
@@ -377,6 +378,14 @@ func (m *Metrics) DatabaseBuilt(k enrichment.Kind, built time.Time) {
 		return
 	}
 	m.dbBuild.WithLabelValues(string(k)).Set(float64(built.Unix()))
+}
+
+// Register adds c to the registry: the collector of the custom metrics,
+// whose series come from the expressions of the configuration rather than
+// from fixed sets, and whose names never start like those of New. It fails
+// when c describes a metric that the registry has, or an invalid one.
+func (m *Metrics) Register(c prometheus.Collector) error {
+	return m.registry.Register(c)
 }
 
 // Handler serves the registry in the Prometheus exposition format.

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,23 +66,26 @@ func (c *Config) validatePolicy() error {
 	if err := c.validateDecisionFields(env, u); err != nil {
 		return err
 	}
+	if err := c.validateMetrics(env, u); err != nil {
+		return err
+	}
 	// A set or an enrichment that nothing reads is still loaded and checked.
 	for _, k := range c.keys["sets"] {
 		if !u.sets[k.name] {
-			c.warnings = append(c.warnings, Warning{Path: childPath("sets", k.name), Line: k.at.line, Column: k.at.column, Problem: "the set is not used by any rule, upstream header or decision field"})
+			c.warnings = append(c.warnings, Warning{Path: childPath("sets", k.name), Line: k.at.line, Column: k.at.column, Problem: "the set is not used by any rule, upstream header, decision field or custom metric"})
 		}
 	}
 	for _, k := range c.DatabaseKinds() {
 		if !u.databases[k] {
 			p := "enrichment." + string(k)
 			at := c.nodes[p]
-			c.warnings = append(c.warnings, Warning{Path: p, Line: at.line, Column: at.column, Problem: "the database is not used by any rule, upstream header or decision field"})
+			c.warnings = append(c.warnings, Warning{Path: p, Line: at.line, Column: at.column, Problem: "the database is not used by any rule, upstream header, decision field or custom metric"})
 		}
 	}
 	if c.Enrichment.UserAgent != nil && !u.userAgent {
 		const p = "enrichment.user_agent"
 		at := c.nodes[p]
-		c.warnings = append(c.warnings, Warning{Path: p, Line: at.line, Column: at.column, Problem: "the enrichment is not used by any rule, upstream header or decision field"})
+		c.warnings = append(c.warnings, Warning{Path: p, Line: at.line, Column: at.column, Problem: "the enrichment is not used by any rule, upstream header, decision field or custom metric"})
 	}
 	slices.SortStableFunc(c.warnings, func(a, b Warning) int {
 		if a.Line != b.Line {
@@ -162,6 +166,80 @@ func (c *Config) validateDecisionFields(env *expr.Env, used *uses) error {
 		used.add(value)
 	}
 	return nil
+}
+
+// labelNameRE is the form of the name of a label of a custom metric.
+var labelNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// reservedLabels are the names of the labels that Prometheus gives a meaning
+// of its own: no custom metric can have them.
+var reservedLabels = []string{"job", "instance", "le", "quantile"}
+
+// validateMetrics checks metrics.custom: the number of the metrics, each
+// metric, in the order of the file, with its expressions, whose reads it adds
+// to used, and the sum of their max_series. A label whose value can carry an
+// attribute that clients choose is a warning.
+func (c *Config) validateMetrics(env *expr.Env, used *uses) error {
+	const path = "metrics.custom"
+	if len(c.Metrics.Custom) > MaxCustomMetrics {
+		return c.err(path, "more than "+strconv.Itoa(MaxCustomMetrics)+" metrics")
+	}
+	total := 0
+	for _, k := range c.keys[path] {
+		m, p := c.Metrics.Custom[k.name], childPath(path, k.name)
+		if len(m.Description) > MaxDescriptionBytes {
+			return c.err(p+".description", "longer than "+strconv.Itoa(MaxDescriptionBytes)+" bytes")
+		}
+		when, err := env.CompileMetricCondition(string(m.When))
+		if err != nil {
+			return c.compileError(p+".when", p+".when", string(m.When), err)
+		}
+		used.add(when)
+		labels := p + ".labels"
+		switch {
+		case !c.present(labels):
+			return c.err(labels, "required")
+		case len(m.Labels) == 0:
+			return c.err(labels, "expected at least one label")
+		case len(m.Labels) > MaxCustomMetricLabels:
+			return c.err(labels, "more than "+strconv.Itoa(MaxCustomMetricLabels)+" labels")
+		}
+		for _, l := range c.keys[labels] {
+			switch {
+			case len(l.name) > MaxLabelNameLength || !labelNameRE.MatchString(l.name):
+				return c.errAt(labels, l.at, "expected a name of lowercase letters, digits and underscores that starts with a letter, at most "+strconv.Itoa(MaxLabelNameLength)+" characters")
+			case slices.Contains(reservedLabels, l.name):
+				return c.errAt(labels, l.at, "job, instance, le and quantile are reserved by Prometheus")
+			}
+			label := childPath(labels, l.name)
+			text := string(m.Labels[l.name])
+			value, err := env.CompileMetricLabel(text)
+			if err != nil {
+				return c.compileError(labels, label, text, err)
+			}
+			used.add(value)
+			if attribute := value.ClientChosen(); attribute != "" {
+				at := c.nodes[label]
+				c.warnings = append(c.warnings, Warning{Path: label, Line: at.line, Column: at.column, Problem: "the label reads " + attribute + ", whose values clients choose: only max_series bounds its series"})
+			}
+		}
+		switch {
+		case !c.present(p + ".max_series"):
+			return c.err(p+".max_series", "required")
+		case m.MaxSeries < 1 || m.MaxSeries > MaxSeriesPerMetric:
+			return c.err(p+".max_series", "expected an integer from 1 to "+strconv.Itoa(MaxSeriesPerMetric))
+		}
+		total += m.MaxSeries
+	}
+	if total > MaxCustomMetricSeries {
+		return c.err(path, "the max_series of the metrics add up to more than "+strconv.Itoa(MaxCustomMetricSeries))
+	}
+	return nil
+}
+
+// CustomMetricNames returns the names of the custom metrics, sorted.
+func (c *Config) CustomMetricNames() []string {
+	return slices.Sorted(maps.Keys(c.Metrics.Custom))
 }
 
 // compileError returns the error of err, the error of compiling text, the

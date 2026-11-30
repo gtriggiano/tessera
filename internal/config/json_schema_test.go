@@ -77,9 +77,10 @@ type jsonSchemaNote struct {
 	// names is the pattern of the names of a mapping of names or of
 	// expressions.
 	names string
-	// maxProperties bounds the entries of a mapping of expressions; 0
-	// leaves the bound out.
-	maxProperties int
+	// minProperties and maxProperties bound the entries of a mapping of
+	// expressions, and maxProperties those of a mapping of names too; 0
+	// leaves a bound out.
+	minProperties, maxProperties int
 }
 
 // condition is a key that has a value.
@@ -146,6 +147,13 @@ var jsonSchemaNotes = map[string]jsonSchemaNote{
 	"policy.rules[].response.status":  {doc: "The HTTP status of the denial. By default, policy.deny_response.status.", min: 400, max: 599, inherited: "policy.deny_response.status"},
 	"policy.rules[].response.body":    {doc: "The body of the denial, at most 8 KiB. By default, policy.deny_response.body.", inherited: "policy.deny_response.body"},
 	"policy.rules[].response.headers": {doc: "The headers of the denial, which replace policy.deny_response.headers as a whole. By default, policy.deny_response.headers.", inherited: "policy.deny_response.headers"},
+
+	"metrics":                           {doc: "The metrics that the configuration defines."},
+	"metrics.custom":                    {doc: "The custom metrics: counters of decisions that tessera exports on /metrics of the admin listener as tessera_x_<name>_total, by the values of their labels. At most 8. A name is a lowercase letter followed by lowercase letters, digits and underscores, at most 63 characters. The max_series of the metrics add up to at most 150000.", names: jsonSchemaFieldPattern, maxProperties: MaxCustomMetrics},
+	"metrics.custom.<name>.description": {doc: "The HELP text of the metric, at most 1024 bytes. Without it, the text is Decisions counted by metrics.custom.<name>."},
+	"metrics.custom.<name>.when":        {doc: "The condition that selects the decisions that the metric counts, a CEL expression whose result is a bool. Without it, the metric counts every decision. It cannot read what a decision field cannot read, and it can read decision."},
+	"metrics.custom.<name>.labels":      {doc: "The labels of the metric: each name maps to a CEL expression whose result is a string, which cannot read what a decision field cannot read, and can read decision. 1 to 10. A name is a lowercase letter followed by lowercase letters, digits and underscores, at most 63 characters, and not job, instance, le or quantile. A value that fails or is empty is -, and a value longer than 128 bytes is cut.", required: true, names: jsonSchemaFieldPattern, minProperties: 1, maxProperties: MaxCustomMetricLabels},
+	"metrics.custom.<name>.max_series":  {doc: "The largest number of series of the metric, its distinct combinations of values of the labels: a decision with a new combination beyond it is not counted.", required: true, min: 1, max: MaxSeriesPerMetric},
 
 	"upstream":         {doc: "What tessera adds to the requests that Envoy sends on to the upstream."},
 	"upstream.headers": {doc: "The headers that tessera sets on every request that Envoy sends on, an allow or a denial in audit mode, replacing those of the client: each header name, in any case, maps to a CEL expression whose result is a string. An empty value, an expression that fails or an invalid value removes the header. At most 64. host, content-length, transfer-encoding, connection, authorization, proxy-authorization, cookie, keep-alive, proxy-connection, te, trailer, upgrade and the names that start with x-envoy- are not allowed.", names: jsonSchemaHeaderPattern, maxProperties: MaxUpstreamHeaders},
@@ -321,11 +329,17 @@ func (b *jsonSchemaBuilder) field(t reflect.Type, path string, note jsonSchemaNo
 		if note.names != "" {
 			out = append(out, jsonMember{"propertyNames", jsonObject{{"pattern", note.names}}})
 		}
+		if note.maxProperties > 0 {
+			out = append(out, jsonMember{"maxProperties", note.maxProperties})
+		}
 		out = append(out, jsonMember{"additionalProperties", b.mapping(t.Elem(), path+".<name>", listItem(t.Elem()))})
 	case t.Kind() == reflect.Map && t.Elem() == expressionType:
 		out = append(out, jsonMember{"type", "object"})
 		if note.names != "" {
 			out = append(out, jsonMember{"propertyNames", jsonObject{{"pattern", note.names}}})
+		}
+		if note.minProperties > 0 {
+			out = append(out, jsonMember{"minProperties", note.minProperties})
 		}
 		if note.maxProperties > 0 {
 			out = append(out, jsonMember{"maxProperties", note.maxProperties})
@@ -595,6 +609,10 @@ func jsonSchemaProblems(t *testing.T, root, schema map[string]any, value any, pa
 			if m, ok := value.(map[string]any); ok && float64(len(m)) > rule.(float64) {
 				report("more than %v keys", rule)
 			}
+		case "minProperties":
+			if m, ok := value.(map[string]any); ok && float64(len(m)) < rule.(float64) {
+				report("fewer than %v keys", rule)
+			}
 		case "items":
 			if items, ok := value.([]any); ok {
 				for i, item := range items {
@@ -711,6 +729,18 @@ sets:
     max_staleness: 1h
     on_unavailable: no_match
     max_entries: 5000
+metrics:
+  custom:
+    denials:
+      description: Denials by country and rule.
+      when: decision.action == "deny"
+      labels:
+        country: geo.country.code
+        rule: decision.rule
+      max_series: 100000
+    in:
+      labels: {enforced: string(decision.enforced)}
+      max_series: 50000
 `,
 		"client address from a header": `
 client_ip:
@@ -835,6 +865,19 @@ func TestJSONSchemaRejectsInvalidConfigurations(t *testing.T) {
 		"secret header not a string":   "policy: {default_action: deny}\nsecret_headers: [1]\n",
 		"secret header twice":          "policy: {default_action: deny}\nsecret_headers: [x-api-key, x-api-key]\n",
 		"too many secret headers":      "policy: {default_action: deny}\nsecret_headers: [" + strings.TrimSuffix(strings.Repeat("x-h,", MaxSecretHeaders+1), ",") + "]\n",
+		"unknown metrics key":          "policy: {default_action: deny}\nmetrics: {builtin: {}}\n",
+		"metric name":                  "policy: {default_action: deny}\nmetrics: {custom: {Denials: {labels: {rule: decision.rule}, max_series: 10}}}\n",
+		"metric name too long":         "policy: {default_action: deny}\nmetrics: {custom: {" + strings.Repeat("m", MaxCustomMetricNameLength+1) + ": {labels: {rule: decision.rule}, max_series: 10}}}\n",
+		"too many metrics":             "policy: {default_action: deny}\nmetrics: {custom: {" + manyMetrics(MaxCustomMetrics+1) + "}}\n",
+		"metric without labels":        "policy: {default_action: deny}\nmetrics: {custom: {denials: {max_series: 10}}}\n",
+		"metric with no label":         "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {}, max_series: 10}}}\n",
+		"label name":                   "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {Rule: decision.rule}, max_series: 10}}}\n",
+		"too many labels":              "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {" + manyLabels(MaxCustomMetricLabels+1) + "}, max_series: 10}}}\n",
+		"label not a string":           "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {rule: 1}, max_series: 10}}}\n",
+		"metric without max_series":    "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {rule: decision.rule}}}}\n",
+		"max_series zero":              "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {rule: decision.rule}, max_series: 0}}}\n",
+		"max_series too large":         "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {rule: decision.rule}, max_series: 100001}}}\n",
+		"unknown metric key":           "policy: {default_action: deny}\nmetrics: {custom: {denials: {labels: {rule: decision.rule}, max_series: 10, help: x}}}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			data := []byte(text)
@@ -846,6 +889,26 @@ func TestJSONSchemaRejectsInvalidConfigurations(t *testing.T) {
 			}
 		})
 	}
+}
+
+// manyMetrics writes n entries of metrics.custom in flow style, named m0, m1
+// and so on, with one label and one series each.
+func manyMetrics(n int) string {
+	entries := make([]string, n)
+	for i := range n {
+		entries[i] = fmt.Sprintf("m%d: {labels: {rule: decision.rule}, max_series: 1}", i)
+	}
+	return strings.Join(entries, ", ")
+}
+
+// manyLabels writes n entries of the labels of a custom metric in flow
+// style, named l0, l1 and so on.
+func manyLabels(n int) string {
+	entries := make([]string, n)
+	for i := range n {
+		entries[i] = fmt.Sprintf("l%d: decision.rule", i)
+	}
+	return strings.Join(entries, ", ")
 }
 
 // manyEntries writes n entries of a mapping of expressions, at the indent

@@ -69,7 +69,7 @@ Vary: Accept
 Vary: Accept-Encoding
 ```
 
-If the metrics cannot be gathered, the endpoint answers 500 Internal Server Error. The [metrics reference](./metrics.md) lists every metric.
+If the metrics cannot be gathered, the endpoint answers 500 Internal Server Error. The [metrics reference](./metrics.md) lists every metric of tessera's own, and describes the [custom metrics](./metrics.md#custom-metrics) that the configuration defines, whose series concurrent scrapes collect one at a time.
 
 ## Fixed limits
 

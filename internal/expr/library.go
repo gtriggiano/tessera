@@ -277,29 +277,57 @@ func (v userAgentValidator) Validate(_ *cel.Env, _ cel.ValidatorConfig, a *ast.A
 	}
 }
 
-// The messages of the reads that a decision field cannot make. They start
-// with a prefix of validatorMessages.
-var (
-	errFieldQuery   = errors.New("a decision field cannot read request.query")
-	errFieldSecret  = errors.New("a decision field cannot read a secret header")
-	errFieldHeaders = errors.New(`a decision field can read request.headers only by a literal name, such as request.headers["user-agent"]`)
-	errFieldRequest = errors.New("a decision field can read request only through its attributes, such as request.host")
+// The subjects of the messages of the restricted reads: the expressions that
+// cannot make them.
+const (
+	fieldSubject  = "a decision field"
+	metricSubject = "a custom metric"
 )
 
-// restrictedRead is a read of an expression that a decision field cannot
-// make: the request it reads, and the error that describes the read.
-type restrictedRead struct {
-	request ast.Expr
-	err     error
+// restriction is a kind of read that a decision field and the expressions of
+// a custom metric cannot make.
+type restriction int
+
+const (
+	// readRequest: request otherwise than as the operand of an attribute.
+	readRequest restriction = iota
+	// readQuery: request.query, even in has().
+	readQuery
+	// readSecret: a secret header, by its name in any case.
+	readSecret
+	// readHeaders: request.headers otherwise than by a literal name.
+	readHeaders
+)
+
+// message is the message of a read of kind r by subject, such as a decision
+// field.
+func (r restriction) message(subject string) string {
+	switch r {
+	case readQuery:
+		return subject + " cannot read request.query"
+	case readSecret:
+		return subject + " cannot read a secret header"
+	case readHeaders:
+		return subject + ` can read request.headers only by a literal name, such as request.headers["user-agent"]`
+	}
+	return subject + " can read request only through its attributes, such as request.host"
 }
 
-// fieldIssues returns the reads of a, the expression of a decision field,
-// that a decision field cannot make, with the secret headers secrets, each at
-// the position of the request that it reads (see restrictedReads).
-func fieldIssues(a *ast.AST, secrets []string) []Issue {
+// restrictedRead is a read of an expression that a decision field cannot
+// make: the request it reads, and the kind of the read.
+type restrictedRead struct {
+	request ast.Expr
+	kind    restriction
+}
+
+// restrictionIssues returns the reads of a that a decision field cannot
+// make, with the secret headers secrets, each at the position of the request
+// that it reads (see restrictedReads), with the message for subject, the
+// expression that a is.
+func restrictionIssues(a *ast.AST, secrets []string, subject string) []Issue {
 	var out []Issue
 	for _, r := range restrictedReads(a, secrets) {
-		out = append(out, issue(a.SourceInfo().GetStartLocation(r.request.ID()), r.err.Error()))
+		out = append(out, issue(a.SourceInfo().GetStartLocation(r.request.ID()), r.kind.message(subject)))
 	}
 	return out
 }
@@ -309,7 +337,7 @@ func fieldIssues(a *ast.AST, secrets []string) []Issue {
 // request.headers otherwise than by a literal name, or through the request
 // otherwise than as the operand of an attribute.
 func readsSecrets(a *ast.AST, secrets []string) bool {
-	return slices.ContainsFunc(restrictedReads(a, secrets), func(r restrictedRead) bool { return r.err != errFieldQuery })
+	return slices.ContainsFunc(restrictedReads(a, secrets), func(r restrictedRead) bool { return r.kind != readQuery })
 }
 
 // restrictedReads returns the reads of a that a decision field cannot make:
@@ -319,8 +347,8 @@ func readsSecrets(a *ast.AST, secrets []string) bool {
 // secrets, the secret headers in lowercase, in any case.
 func restrictedReads(a *ast.AST, secrets []string) []restrictedRead {
 	var out []restrictedRead
-	report := func(e ast.Expr, err error) {
-		out = append(out, restrictedRead{request: e, err: err})
+	report := func(e ast.Expr, kind restriction) {
+		out = append(out, restrictedRead{request: e, kind: kind})
 	}
 	literal := func(e ast.Expr) (string, bool) {
 		if e.Kind() != ast.LiteralKind {
@@ -334,12 +362,12 @@ func restrictedReads(a *ast.AST, secrets []string) []restrictedRead {
 	}) {
 		sel, ok := e.Parent()
 		if !ok || sel.Kind() != ast.SelectKind {
-			report(e, errFieldRequest)
+			report(e, readRequest)
 			continue
 		}
 		switch sel.AsSelect().FieldName() {
 		case "query":
-			report(e, errFieldQuery)
+			report(e, readQuery)
 			continue
 		case "headers":
 		default:
@@ -366,10 +394,29 @@ func restrictedReads(a *ast.AST, secrets []string) []restrictedRead {
 		}
 		switch {
 		case !named:
-			report(e, errFieldHeaders)
+			report(e, readHeaders)
 		case slices.Contains(secrets, strings.ToLower(name)):
-			report(e, errFieldSecret)
+			report(e, readSecret)
 		}
+	}
+	return out
+}
+
+// errDecisionRead is the message of a read of decision outside the
+// expressions of a custom metric.
+var errDecisionRead = errors.New("decision can be read only in the expressions of metrics.custom")
+
+// isDecision reports whether e, an expression of a, is the variable
+// decision, not an iteration variable of the same name.
+func isDecision(a *ast.AST, e ast.Expr) bool {
+	return e.Kind() == ast.IdentKind && e.AsIdent() == "decision" && a.GetType(e.ID()).IsExactType(decisionType)
+}
+
+// decisionIssues returns an issue at each read of the variable decision in a.
+func decisionIssues(a *ast.AST) []Issue {
+	var out []Issue
+	for _, e := range ast.MatchDescendants(ast.NavigateAST(a), func(e ast.NavigableExpr) bool { return isDecision(a, e) }) {
+		out = append(out, issue(a.SourceInfo().GetStartLocation(e.ID()), errDecisionRead.Error()))
 	}
 	return out
 }
@@ -639,7 +686,7 @@ func inputOf(values ...ref.Val) *Input {
 
 // guardGet guards the reading of a field in the same way: the field belongs
 // to the value of request, client, sets, geo, one of the objects of geo, asn,
-// ua or one of the objects of ua, which leads to the activation.
+// ua, one of the objects of ua or decision, which leads to the activation.
 func (l *library) guardGet(get func(any) (any, error)) func(any) (any, error) {
 	return func(obj any) (out any, err error) {
 		defer func() {
@@ -671,6 +718,8 @@ func (l *library) guardGet(get func(any) (any, error)) func(any) (any, error) {
 				case *osVal:
 					in = v.in
 				case *botVal:
+					in = v.in
+				case *decisionVal:
 					in = v.in
 				}
 				out, err = nil, l.recovered(r, in)

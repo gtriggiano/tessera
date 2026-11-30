@@ -532,6 +532,60 @@
           "default": {}
         }
       }
+    },
+    "metrics": {
+      "description": "The metrics that the configuration defines.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "custom": {
+          "description": "The custom metrics: counters of decisions that tessera exports on /metrics of the admin listener as tessera_x_<name>_total, by the values of their labels. At most 8. A name is a lowercase letter followed by lowercase letters, digits and underscores, at most 63 characters. The max_series of the metrics add up to at most 150000.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          },
+          "maxProperties": 8,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "labels",
+              "max_series"
+            ],
+            "properties": {
+              "description": {
+                "description": "The HELP text of the metric, at most 1024 bytes. Without it, the text is Decisions counted by metrics.custom.<name>.",
+                "type": "string",
+                "default": ""
+              },
+              "when": {
+                "description": "The condition that selects the decisions that the metric counts, a CEL expression whose result is a bool. Without it, the metric counts every decision. It cannot read what a decision field cannot read, and it can read decision.",
+                "type": "string",
+                "default": "true"
+              },
+              "labels": {
+                "description": "The labels of the metric: each name maps to a CEL expression whose result is a string, which cannot read what a decision field cannot read, and can read decision. 1 to 10. A name is a lowercase letter followed by lowercase letters, digits and underscores, at most 63 characters, and not job, instance, le or quantile. A value that fails or is empty is -, and a value longer than 128 bytes is cut.",
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                },
+                "minProperties": 1,
+                "maxProperties": 10,
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "max_series": {
+                "description": "The largest number of series of the metric, its distinct combinations of values of the labels: a decision with a new combination beyond it is not counted.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              }
+            }
+          },
+          "default": {}
+        }
+      }
     }
   },
   "$defs": {

@@ -33,7 +33,7 @@ help:
 	@echo "make fmt             Format Go sources"
 	@echo "make test-e2e        Run tessera in Docker with Envoy and a test upstream (needs Docker)"
 	@echo "make fuzz            Run each fuzz target for $(FUZZ_TIME)"
-	@echo "make bench           Run the benchmarks of a decision, of the sets, of the areas, of the databases and of the user-agent analysis for $(BENCH_TIME) each"
+	@echo "make bench           Run the benchmarks of a decision, of the sets, of the areas, of the databases, of the user-agent analysis and of the custom metrics for $(BENCH_TIME) each"
 	@echo "make vuln            Scan Go code using pinned govulncheck"
 	@echo "make workflows-check Validate GitHub Actions workflows"
 	@echo "make workflows-audit Audit workflows and Dependabot configuration using pinned zizmor (needs uv)"
@@ -93,10 +93,13 @@ fuzz:
 # large GeoJSON documents and of those databases, with the memory of one copy
 # and the peak during repeated reads; and the analysis of a user-agent
 # header with the cache cold and warm, from one goroutine and from many, of
-# the slowest headers, and the memory of the cache. One package at a time
-# (-p 1), so that their times do not mix.
+# the slowest headers, and the memory of the cache; and the custom metrics:
+# the hand-over of a decision to their queue, the work of a worker for a
+# metric of 1, 5 and 10 labels, a scrape of many series, and the memory of a
+# series and of a queued decision. One package at a time (-p 1), so that
+# their times do not mix.
 bench:
-	$(GO) test -p 1 ./internal/engine ./internal/sets ./internal/area ./internal/enrichment ./internal/useragent ./internal/source -run='^$$' -bench=. -benchmem -benchtime=$(BENCH_TIME) -count=1
+	$(GO) test -p 1 ./internal/engine ./internal/sets ./internal/area ./internal/enrichment ./internal/useragent ./internal/source ./internal/custommetrics -run='^$$' -bench=. -benchmem -benchtime=$(BENCH_TIME) -count=1
 
 mod-check:
 	$(GO) mod tidy -diff

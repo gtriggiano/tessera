@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -370,6 +371,73 @@ func TestPanicReports(t *testing.T) {
 	}
 	if strings.Contains(dest.String(), "s3cr3t") {
 		t.Error("a report repeats the value of a panic")
+	}
+}
+
+// custom_metric_overflow is written once per interval for each metric, and
+// custom_metrics_dropped once per interval, the first of each at once and the
+// rest when the recorder closes, with the count since the previous one and
+// the total.
+func TestCustomMetricReports(t *testing.T) {
+	dest := &buffer{}
+	interval := 300 * time.Millisecond
+	r := NewRecorder(NewShared(dest), RecorderOptions{Log: logConfig(config.FormatLogfmt, config.DecisionsNone), CustomMetrics: []string{"asn_denials", "geo_decisions"}, interval: interval})
+	r.CustomMetricOverflow("geo_decisions")
+	waitFor(t, dest, "metric=geo_decisions overflow=1 overflow_total=1")
+	r.CustomMetricsDropped()
+	waitFor(t, dest, "dropped=1 dropped_total=1")
+	for range 3 {
+		r.CustomMetricOverflow("geo_decisions")
+		r.CustomMetricsDropped()
+	}
+	r.CustomMetricOverflow("asn_denials")
+	waitFor(t, dest, "metric=asn_denials overflow=1 overflow_total=1")
+	if strings.Count(dest.String(), "metric=geo_decisions") != 1 || strings.Count(dest.String(), "custom_metrics_dropped") != 1 {
+		t.Fatalf("a second report within the interval:\n%s", dest)
+	}
+	waitFor(t, dest, "metric=geo_decisions overflow=3 overflow_total=4")
+	waitFor(t, dest, "dropped=3 dropped_total=4")
+	// The rest comes when the recorder closes; a metric that the
+	// configuration does not have is not reported.
+	r.CustomMetricOverflow("geo_decisions")
+	r.CustomMetricsDropped()
+	r.CustomMetricOverflow("unknown")
+	_ = r.Close(context.Background())
+	got := dest.lines()
+	sorted := slices.Clone(got)
+	slices.Sort(sorted)
+	want := []string{
+		"level=warn msg=custom_metric_overflow metric=asn_denials overflow=1 overflow_total=1",
+		"level=warn msg=custom_metric_overflow metric=geo_decisions overflow=1 overflow_total=1",
+		"level=warn msg=custom_metric_overflow metric=geo_decisions overflow=1 overflow_total=5",
+		"level=warn msg=custom_metric_overflow metric=geo_decisions overflow=3 overflow_total=4",
+		"level=warn msg=custom_metrics_dropped dropped=1 dropped_total=1",
+		"level=warn msg=custom_metrics_dropped dropped=1 dropped_total=5",
+		"level=warn msg=custom_metrics_dropped dropped=3 dropped_total=4",
+	}
+	if strings.Join(sorted, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got:\n%s\nwant, in any order:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if !strings.HasSuffix(got[len(got)-1], "dropped_total=5") && !strings.HasSuffix(got[len(got)-1], "overflow_total=5") {
+		t.Fatalf("the final reports are not last:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// The reports of the custom metrics in JSON.
+func TestCustomMetricReportsInJSON(t *testing.T) {
+	dest := &buffer{}
+	r := NewRecorder(NewShared(dest), RecorderOptions{Log: logConfig(config.FormatJSON, config.DecisionsNone), CustomMetrics: []string{"hosts"}, interval: time.Hour})
+	r.CustomMetricOverflow("hosts")
+	r.CustomMetricsDropped()
+	_ = r.Close(context.Background())
+	got := dest.lines()
+	slices.Sort(got)
+	want := []string{
+		`{"level":"warn","msg":"custom_metric_overflow","metric":"hosts","overflow":1,"overflow_total":1}`,
+		`{"level":"warn","msg":"custom_metrics_dropped","dropped":1,"dropped_total":1}`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

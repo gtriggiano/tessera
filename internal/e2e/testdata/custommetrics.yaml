@@ -1,0 +1,21 @@
+# The policy of TestEnvoyCustomMetrics: a deny rule on a path, and a custom
+# metric of the decisions by host and action, which tessera counts after it
+# answers Envoy.
+server:
+  drain_delay: 1s
+log:
+  format: json
+policy:
+  default_action: allow
+  rules:
+    - name: admin
+      action: deny
+      when: request.path.startsWith("/admin/")
+metrics:
+  custom:
+    decisions:
+      description: Decisions by host and action.
+      labels:
+        host: 'request.host.endsWith(".example.com") ? request.host : "other"'
+        action: decision.action
+      max_series: 100

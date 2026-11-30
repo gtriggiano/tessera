@@ -14,10 +14,11 @@ import (
 
 // The CEL types that tessera declares. Request, Client, Sets, Geo, its
 // GeoCountry, GeoContinent, GeoSubdivision and GeoPoint, ASN, UserAgent and
-// its UserAgentBrowser, UserAgentOS and UserAgentBot are object types whose
-// fields the provider describes; IP and the types of the sets are opaque:
-// expressions use them only through the functions of library.go.
+// its UserAgentBrowser, UserAgentOS and UserAgentBot, and Decision are object
+// types whose fields the provider describes; IP and the types of the sets are
+// opaque: expressions use them only through the functions of library.go.
 var (
+	decisionType         = types.NewObjectType("tessera.Decision")
 	requestType          = types.NewObjectType("tessera.Request")
 	clientType           = types.NewObjectType("tessera.Client")
 	setsType             = types.NewObjectType("tessera.Sets")
@@ -88,7 +89,7 @@ func (v *ip) Value() any     { return v.addr }
 // value, and how to read it. The functions receive the Go value of the
 // object: a *requestVal, a *clientVal, a *setsVal, a *geoVal, a
 // *countryVal, a *continentVal, a *subdivisionVal, a *pointVal, an *asnVal, a
-// *userAgentVal, a *browserVal, an *osVal or a *botVal.
+// *userAgentVal, a *browserVal, an *osVal, a *botVal or a *decisionVal.
 type field struct {
 	typ   *types.Type
 	isSet func(obj any) bool
@@ -146,6 +147,7 @@ func newProvider(lib *library) (*provider, error) {
 			userAgentBrowserType.TypeName(): guard(browserFields),
 			userAgentOSType.TypeName():      guard(osFields),
 			userAgentBotType.TypeName():     guard(botFields),
+			decisionType.TypeName():         guard(decisionFields),
 		},
 	}, nil
 }

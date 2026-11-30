@@ -415,31 +415,36 @@ func (c *Config) decode(n *yaml.Node, v reflect.Value, path string, lookup Looku
 }
 
 // setNameRE is the form of a set name: it is a field in expressions and a
-// label value of metrics.
+// label value of metrics. It is the form of the name of a custom metric too,
+// which is part of the name of a metric.
 var setNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // celReserved are the words that the expression language reserves: a set of
 // such a name could not be read as sets.<name>.
 var celReserved = []string{"false", "in", "null", "true", "as", "break", "const", "continue", "else", "for", "function", "if", "import", "let", "loop", "package", "namespace", "return", "var", "void", "while"}
 
-// decodeNamed stores n, a mapping from names to blocks, such as sets, into
-// the map v. Each name is a key of the paths below it; a name that is not
-// valid is reported at its position, under the path of the mapping, since
-// it could be any text.
+// decodeNamed stores n, a mapping from names to blocks, such as sets or
+// metrics.custom, into the map v. Each name is a key of the paths below it; a
+// name that is not valid is reported at its position, under the path of the
+// mapping, since it could be any text. The name of a set, a field in
+// expressions, is not a reserved word of the expression language either.
 func (c *Config) decodeNamed(n *yaml.Node, v reflect.Value, path string, lookup LookupEnv) error {
 	if n.Kind != yaml.MappingNode || n.Tag != "!!map" {
 		return c.err(path, "expected a mapping")
 	}
 	m := reflect.MakeMapWithSize(v.Type(), len(n.Content)/2)
 	seen := map[string]bool{}
+	field := path == "sets"
 	for i := 0; i < len(n.Content); i += 2 {
 		k, value := n.Content[i], n.Content[i+1]
 		at := location{k.Line, k.Column}
 		switch {
 		case k.Kind != yaml.ScalarNode || k.Tag != "!!str" || k.Value == "<<":
 			return c.errAt(path, at, "keys must be plain strings; merge keys are not allowed")
-		case len(k.Value) > MaxSetNameLength || !setNameRE.MatchString(k.Value) || slices.Contains(celReserved, k.Value):
+		case field && (len(k.Value) > MaxSetNameLength || !setNameRE.MatchString(k.Value) || slices.Contains(celReserved, k.Value)):
 			return c.errAt(path, at, "expected a name of lowercase letters, digits and underscores that starts with a letter, at most "+strconv.Itoa(MaxSetNameLength)+" characters and not a reserved word of the expression language")
+		case len(k.Value) > MaxCustomMetricNameLength || !setNameRE.MatchString(k.Value):
+			return c.errAt(path, at, "expected a name of lowercase letters, digits and underscores that starts with a letter, at most "+strconv.Itoa(MaxCustomMetricNameLength)+" characters")
 		}
 		p := childPath(path, k.Value)
 		if seen[k.Value] {

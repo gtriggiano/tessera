@@ -56,7 +56,7 @@ func TestConfigValidateDatabases(t *testing.T) {
 	// A database that no rule reads is a warning: the configuration stays
 	// valid.
 	code, out, errOut := execute([]string{"config", "validate", "--config", path})
-	if code != 0 || out != "configuration valid\n" || errOut != "tessera: warning: enrichment.asn (line 4, column 3): the database is not used by any rule, upstream header or decision field\n" {
+	if code != 0 || out != "configuration valid\n" || errOut != "tessera: warning: enrichment.asn (line 4, column 3): the database is not used by any rule, upstream header, decision field or custom metric\n" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 

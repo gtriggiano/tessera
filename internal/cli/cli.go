@@ -245,7 +245,8 @@ func configCommand(lookup config.LookupEnv) *cobra.Command {
 		Short: "Check the configuration",
 		Long: "Check the configuration file, the file of every set and every database, as\n" +
 			"serve does before it opens a socket. Write each warning on standard error,\n" +
-			"which does not make the configuration invalid.\n\n" +
+			"which does not make the configuration invalid, and the largest number of\n" +
+			"series of each custom metric, and of all of them, on standard output.\n\n" +
 			"Exit status: 0 for a valid configuration, warnings or not; 2 for an invalid one.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -264,7 +265,18 @@ func configCommand(lookup config.LookupEnv) *cobra.Command {
 					return err
 				}
 			}
-			return write(cmd.OutOrStdout(), []byte("configuration valid\n"))
+			var out strings.Builder
+			if names := cfg.CustomMetricNames(); len(names) > 0 {
+				total := 0
+				for _, name := range names {
+					series := cfg.Metrics.Custom[name].MaxSeries
+					fmt.Fprintf(&out, "%s: at most %d series\n", config.CustomMetricName(name), series)
+					total += series
+				}
+				fmt.Fprintf(&out, "custom metrics: at most %d series\n", total)
+			}
+			out.WriteString("configuration valid\n")
+			return write(cmd.OutOrStdout(), []byte(out.String()))
 		},
 	}
 	printCommand := &cobra.Command{

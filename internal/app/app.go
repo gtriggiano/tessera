@@ -7,7 +7,8 @@
 // The sets and the databases are loaded before Run, by LoadSets and
 // LoadDatabases: an invalid one is a configuration error. Run builds the
 // analysis of the user-agent header, with its cache, the engine on them and
-// the metrics, logs starting, a config_warning for each warning of the
+// the metrics, with metrics.custom the custom metrics and their workers,
+// logs starting, a config_warning for each warning of the
 // configuration, a set_loaded for each set and a database_loaded for each
 // database, then builds the gRPC server and the admin server before it opens
 // any socket. It opens the gRPC listener, then
@@ -50,8 +51,11 @@
 //  3. The gRPC server stops gracefully: it closes its listener, asks every
 //     client to close its connection and waits for the calls in progress,
 //     until server.shutdown_timeout has passed since the end of step 2.
-//  4. The refreshers of the sets and of the databases stop, within the same
-//     deadline: a check in progress is cut short, and records nothing.
+//  4. The workers of the custom metrics stop, each once it has counted the
+//     decision in its hands, and the decisions still queued for them are
+//     discarded. The refreshers of the sets and of the databases stop,
+//     within the same deadline: a check in progress is cut short, and
+//     records nothing.
 //  5. The admin server stops, within the same deadline.
 //  6. The decision events still queued are written, within the same
 //     deadline.
@@ -60,9 +64,11 @@
 //
 // A second signal, at any step, or the deadline of steps 3 to 6, closes
 // every remaining connection at once, cancelling the calls in progress,
-// stops the refreshers without waiting for a check in progress, and drops
-// the decision events still queued: shutdown_complete then reports
-// outcome=forced, and stays the last event.
+// stops the workers of the custom metrics and the refreshers without waiting
+// for a check in progress, and drops the decision events still queued:
+// shutdown_complete then reports outcome=forced, and stays the last event.
+// The workers stop before the recorder closes in every case, since they
+// report to it.
 //
 // # Decisions
 //
@@ -71,7 +77,11 @@
 // event, with the decision fields that the engine computes for it, which
 // waits in a bounded queue that a goroutine of the recorder writes, so that a
 // slow output never slows a decision. The same goroutine writes the
-// rate-limited evaluation_error and panic_recovered events.
+// rate-limited evaluation_error, panic_recovered, custom_metric_overflow and
+// custom_metrics_dropped events. Last, with metrics.custom, the decision goes
+// to the queue of the custom metrics, whose workers evaluate and count it:
+// from then on its activation belongs to them, and nothing on the goroutine
+// of the decision reads it again.
 //
 // # Result
 //
@@ -101,6 +111,7 @@ import (
 
 	"github.com/gtriggiano/tessera/internal/admin"
 	"github.com/gtriggiano/tessera/internal/config"
+	"github.com/gtriggiano/tessera/internal/custommetrics"
 	"github.com/gtriggiano/tessera/internal/engine"
 	"github.com/gtriggiano/tessera/internal/enrichment"
 	"github.com/gtriggiano/tessera/internal/expr"
@@ -151,7 +162,8 @@ type Options struct {
 	// uses net.ListenConfig.
 	Listen func(ctx context.Context, network, address string) (net.Listener, error)
 
-	// The hooks of the tests. decider replaces the engine; afterDrain runs at
+	// The hooks of the tests. decider replaces the engine, and leaves out the
+	// custom metrics, which the engine evaluates; afterDrain runs at
 	// the end of server.drain_delay, before the gRPC server stops; flushing
 	// runs before the queued decision events are written; served runs when
 	// the server of a listener returns; listenTimeout replaces the constant;
@@ -214,8 +226,10 @@ func Run(cfg *config.Config, opts Options) error {
 			return nil
 		}
 		return fields(d)
-	}})
+	}, CustomMetrics: cfg.CustomMetricNames()})
 	var decider extauthz.Decider = opts.decider
+	// custom counts the decisions in the custom metrics; nil without them.
+	var custom *custommetrics.Metrics
 	if decider == nil {
 		e, err := engine.New(policy, engine.Options{OnPanic: recorder.Panic, Sets: loaded.Store, Databases: databases.Store, UserAgent: userAgent})
 		if err != nil {
@@ -223,8 +237,14 @@ func Run(cfg *config.Config, opts Options) error {
 			return err
 		}
 		decider, fields = e, e.DecisionFields
+		if len(e.Metrics()) > 0 {
+			if custom, err = newCustomMetrics(cfg, e, m, recorder); err != nil {
+				_ = recorder.Close(context.Background())
+				return err
+			}
+		}
 	}
-	decider = observed{decider: decider, metrics: m, recorder: recorder}
+	decider = observed{decider: decider, metrics: m, recorder: recorder, custom: custom}
 	logger := telemetry.NewLogger(logs, cfg.Log)
 	logger.Info("starting", "version", opts.Build.Version, "revision", opts.Build.Revision, "config_path", opts.ConfigPath)
 	for _, w := range cfg.Warnings() {
@@ -269,6 +289,7 @@ func Run(cfg *config.Config, opts Options) error {
 
 	grpcListener, adminListener, signalled, err := open(cfg, opts, logger)
 	if err != nil {
+		custom.Stop()
 		_ = recorder.Close(context.Background())
 		return err
 	}
@@ -317,7 +338,7 @@ func Run(cfg *config.Config, opts Options) error {
 			logger.Info("shutdown_started", "reason", "listener_failed")
 		}
 	}
-	forcedBy := shutdown(cfg.Server, opts, logger, grpcServer, refreshers, adminServer, recorder)
+	forcedBy := shutdown(cfg.Server, opts, logger, grpcServer, custom, refreshers, adminServer, recorder)
 	serving.Wait()
 	for len(failed) > 0 {
 		listenerFailed(<-failed)
@@ -398,8 +419,10 @@ func open(cfg *config.Config, opts Options, logger *slog.Logger) (grpcListener, 
 // "signal", "timeout", or "" when every call and request finished, every
 // refresher stopped and every queued decision event was written. A forced
 // shutdown discards the decision events still queued, so that
-// shutdown_complete is the last event.
-func shutdown(cfg config.Server, opts Options, logger *slog.Logger, grpcServer *extauthz.Server, refreshers refresherGroups, adminServer *admin.Server, recorder *telemetry.Recorder) string {
+// shutdown_complete is the last event. The workers of custom, which report
+// to the recorder, stop once the gRPC server has, and before the recorder
+// closes.
+func shutdown(cfg config.Server, opts Options, logger *slog.Logger, grpcServer *extauthz.Server, custom *custommetrics.Metrics, refreshers refresherGroups, adminServer *admin.Server, recorder *telemetry.Recorder) string {
 	expired, cancelExpired := context.WithCancel(context.Background())
 	cancelExpired()
 	adminServer.SetNotReady(admin.ReasonShuttingDown)
@@ -431,6 +454,7 @@ func shutdown(cfg config.Server, opts Options, logger *slog.Logger, grpcServer *
 	case <-drain.C:
 	case <-force.Done():
 		grpcServer.Stop()
+		custom.Stop()
 		_ = refreshers.Stop(expired)
 		_ = adminServer.Close()
 		_ = recorder.Close(expired)
@@ -460,6 +484,7 @@ func shutdown(cfg config.Server, opts Options, logger *slog.Logger, grpcServer *
 			grpcServer.Stop()
 		}
 	}
+	custom.Stop()
 	if forced {
 		_ = refreshers.Stop(expired)
 		_ = adminServer.Close()
@@ -516,6 +541,7 @@ type observed struct {
 	decider  extauthz.Decider
 	metrics  *metrics.Metrics
 	recorder *telemetry.Recorder
+	custom   *custommetrics.Metrics // nil without custom metrics
 }
 
 func (o observed) Decide(r *request.Request) engine.Decision {
@@ -525,7 +551,34 @@ func (o observed) Decide(r *request.Request) engine.Decision {
 		o.recorder.EvaluationError(e.Rule, e.Cause)
 	}
 	o.recorder.Decision(d, r)
+	// The last use of the activation of d on this goroutine: from here on it
+	// belongs to the workers of the custom metrics. What the adapter reads
+	// of d, its action, response and upstream headers, the engine computed
+	// before.
+	if o.custom != nil {
+		o.custom.Enqueue(d, r)
+	}
 	return d
+}
+
+// newCustomMetrics returns the custom metrics of cfg, which e evaluates, and
+// registers them in m: their overflows and drops are reported to recorder,
+// and so are the panics that their workers recover.
+func newCustomMetrics(cfg *config.Config, e *engine.Engine, m *metrics.Metrics, recorder *telemetry.Recorder) (*custommetrics.Metrics, error) {
+	var described []custommetrics.Metric
+	for _, name := range cfg.CustomMetricNames() {
+		c := cfg.Metrics.Custom[name]
+		described = append(described, custommetrics.Metric{Name: name, FQName: config.CustomMetricName(name), Help: c.Help(name), MaxSeries: c.MaxSeries})
+	}
+	custom, err := custommetrics.New(custommetrics.Options{Engine: e, Metrics: described, Reports: recorder, OnPanic: recorder.Panic})
+	if err != nil {
+		return nil, err
+	}
+	if err := m.Register(custom); err != nil {
+		custom.Stop()
+		return nil, err
+	}
+	return custom, nil
 }
 
 // NewEngine builds the engine of a valid configuration, whose expressions
@@ -797,7 +850,8 @@ func (databaseReports) Unavailable(string) {}
 func (databaseReports) Available(string)   {}
 
 // EnginePolicy translates the policy of a valid configuration for the
-// engine, with its upstream headers and its decision fields.
+// engine, with its upstream headers, its decision fields and its custom
+// metrics.
 func EnginePolicy(cfg *config.Config) engine.Policy {
 	p := cfg.Policy
 	ep := engine.Policy{
@@ -816,6 +870,10 @@ func EnginePolicy(cfg *config.Config) engine.Policy {
 			Audit:    r.Mode == config.ModeAudit,
 			Response: response(r.Response),
 		})
+	}
+	for _, name := range cfg.CustomMetricNames() {
+		m := cfg.Metrics.Custom[name]
+		ep.Metrics = append(ep.Metrics, engine.Metric{Name: name, When: string(m.When), Labels: namedExpressions(m.Labels)})
 	}
 	return ep
 }

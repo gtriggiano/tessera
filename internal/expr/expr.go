@@ -1,17 +1,18 @@
 // Package expr compiles and evaluates the expressions of tessera, written in
-// CEL: the conditions of the rules, and the string expressions of the
-// upstream headers and of the decision fields. It declares the variables
-// request, client, sets, geo, asn and ua, their types, tessera's functions on
-// IP addresses and sets, and the limits of an expression.
+// CEL: the conditions of the rules, the string expressions of the upstream
+// headers and of the decision fields, and the condition and the labels of a
+// custom metric. It declares the variables request, client, sets, geo, asn,
+// ua and decision, their types, tessera's functions on IP addresses and sets,
+// and the limits of an expression.
 //
 // An expression is compiled once, at startup, and type-checked: an unknown
 // attribute, a wrong type or a result of another type than the one expected
-// is a CompileError with a position. A decision field cannot read
-// request.query, a secret header, nor request.headers otherwise than by a
-// literal name. Evaluating an expression reads memory
-// only. An evaluation that fails returns an *EvalError, whose Cause says why;
-// && and || absorb an error when their other operand decides, as CEL
-// defines.
+// is a CompileError with a position. A decision field and the expressions of
+// a custom metric cannot read request.query, a secret header, nor
+// request.headers otherwise than by a literal name; only the expressions of a
+// custom metric read decision. Evaluating an expression reads memory only. An
+// evaluation that fails returns an *EvalError, whose Cause says why; && and
+// || absorb an error when their other operand decides, as CEL defines.
 package expr
 
 import (
@@ -129,6 +130,10 @@ func NewEnv(opts Options) (*Env, error) {
 		cel.Variable("geo", geoType),
 		cel.Variable("asn", asnType),
 		cel.Variable("ua", userAgentType),
+		// Declared for every expression, so that a read of it in another
+		// expression than those of a custom metric is an issue at its
+		// position, rather than an undeclared reference.
+		cel.Variable("decision", decisionType),
 		cel.ParserExpressionSizeLimit(MaxLength),
 		// CostLimit is a number of units of revision 1 of CEL's cost model.
 		// Revision 0 is the model of cel-go v0.32, which charged more for
@@ -229,24 +234,67 @@ type Condition struct {
 }
 
 // StringExpr is a compiled expression whose result is a string: the value of
-// an upstream header or of a decision field. It is immutable and safe for
-// concurrent use.
+// an upstream header, of a decision field or of a label of a custom metric.
+// It is immutable and safe for concurrent use.
 type StringExpr struct {
 	program
 	secrets bool
+	// chosen is the attribute whose values clients choose that the value of
+	// the label of a custom metric can carry, or "".
+	chosen string
 }
 
 // ReadsSecrets reports whether the value of the expression can hold the
 // value of a secret header, of AlwaysSecretHeaders or of
 // Options.SecretHeaders: it reads one of them, in any spelling, or reads
 // request.headers otherwise than by a literal name. It is decided when the
-// expression is compiled, from its text. A decision field never does.
+// expression is compiled, from its text. A decision field and the label of a
+// custom metric never do.
 func (s *StringExpr) ReadsSecrets() bool { return s.secrets }
+
+// ClientChosen returns, for the label of a custom metric, the attribute whose
+// values clients choose that the value of the label can carry, as the
+// warning of the configuration names it, such as request.host or
+// request.headers; "" when the value is bounded, when the expression is not
+// recognized, and for another expression. See clientChosen.
+func (s *StringExpr) ClientChosen() string { return s.chosen }
+
+// kind is what the expressions of one kind can read beyond the attributes
+// that every expression reads.
+type kind struct {
+	// subject, when it is set, names the expression in the messages of the
+	// restricted reads, which it cannot make: those of restrictedReads.
+	subject string
+	// decision: the expression can read decision.
+	decision bool
+}
+
+// The kinds of expressions: a condition or an upstream header reads every
+// attribute but decision; a decision field cannot make the restricted reads;
+// the expressions of a custom metric cannot make them either, and read
+// decision.
+var (
+	anyKind    = kind{}
+	fieldKind  = kind{subject: fieldSubject}
+	metricKind = kind{subject: metricSubject, decision: true}
+)
 
 // Compile parses, type-checks and validates text, a condition, and builds
 // its program. A condition is an expression whose result is a bool.
 func (e *Env) Compile(text string) (*Condition, error) {
-	a, p, err := e.compile(text, types.BoolType, "the condition must be a bool, not %s", false)
+	return e.condition(text, anyKind)
+}
+
+// CompileMetricCondition compiles text, the condition when of a custom
+// metric, as Compile compiles the condition of a rule, with the restrictions
+// of CompileDecisionField, for a custom metric; it can read decision too.
+func (e *Env) CompileMetricCondition(text string) (*Condition, error) {
+	return e.condition(text, metricKind)
+}
+
+// condition compiles text, a condition of the kind k.
+func (e *Env) condition(text string, k kind) (*Condition, error) {
+	a, p, err := e.compile(text, types.BoolType, "the condition must be a bool, not %s", k)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +306,7 @@ func (e *Env) Compile(text string) (*Condition, error) {
 // CompileString compiles text, an expression whose result is a string, as
 // Compile compiles a condition: the value of an upstream header.
 func (e *Env) CompileString(text string) (*StringExpr, error) {
-	a, p, err := e.compile(text, types.StringType, "the expression must be a string, not %s", false)
+	a, p, err := e.compile(text, types.StringType, "the expression must be a string, not %s", anyKind)
 	if err != nil {
 		return nil, err
 	}
@@ -268,21 +316,34 @@ func (e *Env) CompileString(text string) (*StringExpr, error) {
 // CompileDecisionField compiles text, the expression of a decision field,
 // as CompileString does. A decision field is written in the log events, so
 // it cannot read what tessera never logs: request.query, a secret header, in
-// any spelling, nor request.headers otherwise than by a literal name, as in request.headers["user-agent"],
-// request.headers.accept or "x-tag" in request.headers. Each such read is an
-// issue at the position of request.
+// any spelling, nor request.headers otherwise than by a literal name, as in
+// request.headers["user-agent"], request.headers.accept or "x-tag" in
+// request.headers. Each such read is an issue at the position of request.
 func (e *Env) CompileDecisionField(text string) (*StringExpr, error) {
-	_, p, err := e.compile(text, types.StringType, "the expression must be a string, not %s", true)
+	_, p, err := e.compile(text, types.StringType, "the expression must be a string, not %s", fieldKind)
 	if err != nil {
 		return nil, err
 	}
 	return &StringExpr{program: p}, nil
 }
 
+// CompileMetricLabel compiles text, the value of a label of a custom metric,
+// as CompileDecisionField compiles a decision field, for a custom metric: a
+// label is published on the admin listener, so it cannot make the reads that
+// a decision field cannot make. It can read decision. ClientChosen says
+// whether its value can carry an attribute whose values clients choose.
+func (e *Env) CompileMetricLabel(text string) (*StringExpr, error) {
+	a, p, err := e.compile(text, types.StringType, "the expression must be a string, not %s", metricKind)
+	if err != nil {
+		return nil, err
+	}
+	return &StringExpr{program: p, chosen: clientChosen(a)}, nil
+}
+
 // compile parses, type-checks and validates text, whose result must be of
-// the type want, with the message wrong otherwise, and, for a decision
-// field, checks what it reads. It returns its checked form and its program.
-func (e *Env) compile(text string, want *types.Type, wrong string, field bool) (*ast.AST, program, error) {
+// the type want, with the message wrong otherwise, and checks what it reads,
+// as its kind k allows. It returns its checked form and its program.
+func (e *Env) compile(text string, want *types.Type, wrong string, k kind) (*ast.AST, program, error) {
 	if utf8.RuneCountInString(text) > MaxLength {
 		return nil, program{}, &CompileError{Issues: []Issue{{Line: 1, Column: 1, Message: fmt.Sprintf("the expression is longer than %d characters", MaxLength)}}}
 	}
@@ -323,10 +384,15 @@ func (e *Env) compile(text string, want *types.Type, wrong string, field bool) (
 		loc := native.SourceInfo().GetLocationByOffset(start(native.Expr(), native.SourceInfo()))
 		return nil, program{}, &CompileError{Issues: []Issue{issue(loc, fmt.Sprintf(wrong, t))}}
 	}
-	if field {
-		if issues := fieldIssues(native, e.lib.secrets); len(issues) > 0 {
-			return nil, program{}, &CompileError{Issues: issues}
-		}
+	var issues []Issue
+	if k.subject != "" {
+		issues = append(issues, restrictionIssues(native, e.lib.secrets, k.subject)...)
+	}
+	if !k.decision {
+		issues = append(issues, decisionIssues(native)...)
+	}
+	if len(issues) > 0 {
+		return nil, program{}, &CompileError{Issues: issues}
 	}
 	prg, err := e.cel.Program(a, e.progOpts...)
 	if err != nil {
@@ -433,7 +499,8 @@ func (p *program) classify(err error, in *Input) *EvalError {
 }
 
 // Attributes returns the attributes that the expression reads, sorted:
-// request.host, client.ip, geo.city, ua.device and the others by name, the
+// request.host, client.ip, geo.city, ua.device, decision.action and the
+// others by name, the
 // headers as request.headers["name"] when the condition names them with a
 // literal key, or as request.headers when it reads the map otherwise; a
 // field of an object of geo, its country, continent or location, or of ua,
@@ -509,7 +576,8 @@ var objectFields = map[string][]string{
 }
 
 // attributes lists the attributes that e reads. refs tells the variables
-// request, client, geo, asn and ua from iteration variables of the same name.
+// request, client, geo, asn, ua and decision from iteration variables of the
+// same name.
 func attributes(e ast.Expr, refs map[int64]*ast.ReferenceInfo) []string {
 	found := map[string]bool{}
 	variable := func(e ast.Expr, name string) bool {
@@ -547,7 +615,7 @@ func attributes(e ast.Expr, refs map[int64]*ast.ReferenceInfo) []string {
 		case ast.SelectKind:
 			sel := e.AsSelect()
 			switch op := sel.Operand(); {
-			case variable(op, "request") || variable(op, "client") || variable(op, "geo") || variable(op, "asn") || variable(op, "ua"):
+			case variable(op, "request") || variable(op, "client") || variable(op, "geo") || variable(op, "asn") || variable(op, "ua") || variable(op, "decision"):
 				found[op.AsIdent()+"."+sel.FieldName()] = true
 			case objectOf(op) != "":
 				found[objectOf(op)+"."+op.AsSelect().FieldName()+"."+sel.FieldName()] = true

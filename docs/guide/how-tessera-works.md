@@ -52,7 +52,7 @@ For a denial, tessera gives Envoy the status, the body and the headers that the 
 
 ### Decision event and metrics
 
-Every decision counts in the [metrics of the decisions](../reference/metrics.md#decisions), which the admin listener serves at `/metrics`. The decisions that [`log.decisions`](../reference/configuration.md#log-decisions) selects also write a [`decision`](../reference/logs.md#decision) event, with the fields of [`log.decision_fields`](../reference/configuration.md#log-decision-fields). [Log the decisions](./responses-and-logs.md#log-the-decisions) shows how to choose them.
+Every decision counts in the [metrics of the decisions](../reference/metrics.md#decisions), which the admin listener serves at `/metrics`. The decisions that [`log.decisions`](../reference/configuration.md#log-decisions) selects also write a [`decision`](../reference/logs.md#decision) event, with the fields of [`log.decision_fields`](../reference/configuration.md#log-decision-fields). [Log the decisions](./responses-and-logs.md#log-the-decisions) shows how to choose them. With [`metrics.custom`](../reference/configuration.md#metrics-custom), tessera also counts each decision in metrics of your own, by the values of labels that your expressions compute, such as the host or the country: [Count decisions with custom metrics](./custom-metrics.md) shows how.
 
 ## How tessera is built
 
@@ -62,15 +62,15 @@ Every decision counts in the [metrics of the decisions](../reference/metrics.md#
 
 ### A decision reads memory only
 
-tessera loads the sets and the files of the enrichments into memory before it opens its listeners (see [Startup](../reference/cli.md#startup)), and from then on a decision reads only what tessera holds in memory: it touches no disk and no network, and never waits for standard output. The work that needs files or standard output runs in the background:
+tessera loads the sets and the files of the enrichments into memory before it opens its listeners (see [Startup](../reference/cli.md#startup)), and from then on a decision reads only what tessera holds in memory: it touches no disk and no network, and never waits for standard output. The work that needs files or standard output runs in the background, and so does the counting of the custom metrics, so that the response does not wait for it:
 
 | On the request path, for each decision | In the background |
 | --- | --- |
 | Read the request and its client address, then evaluate the rules in order, with the enrichments and the sets that they read. | Check the file of each set and of each database of the enrichments every `refresh`, and replace the copy in memory when the file has new valid content. |
 | Compute the upstream headers of a request that Envoy sends on. | Make a set read from a file unavailable once its copy is older than its [`max_staleness`](../reference/configuration.md#sets-name-max-staleness), and available again at its next successful check. |
-| Count the decision in the metrics, queue its `decision` event with its decision fields when tessera writes one, and answer Envoy. | Write the queued `decision` events to standard output, and the reports of the conditions that could not be evaluated. |
+| Count the decision in the metrics, queue its `decision` event with its decision fields when tessera writes one, queue the decision for the custom metrics when the configuration has some, and answer Envoy. | Write the queued `decision` events to standard output, and the reports of the conditions that could not be evaluated. Evaluate the custom metrics of each queued decision, and count it in them. |
 
-A `decision` event that does not fit its queue is dropped and counted, rather than slowing a decision (see [The queue of decision events](../reference/logs.md#the-queue-of-decision-events)). The probes of the admin listener read memory only, and nothing that the admin listener does is on the path of a decision (see [Fixed limits](../reference/admin-endpoints.md#fixed-limits)).
+A `decision` event that does not fit its queue is dropped and counted, rather than slowing a decision (see [The queue of decision events](../reference/logs.md#the-queue-of-decision-events)), and so is a decision that does not fit the queue of the custom metrics (see [When tessera counts](../reference/metrics.md#when-tessera-counts)). The probes of the admin listener read memory only, and nothing that the admin listener does is on the path of a decision (see [Fixed limits](../reference/admin-endpoints.md#fixed-limits)).
 
 ### The configuration is read once, the data refreshes
 
@@ -80,7 +80,7 @@ The data that the configuration points to changes without a restart. tessera che
 
 ### What a decision reads
 
-Each decision reads one consistent state. Every expression of a decision, whether a condition, an upstream header or a decision field, reads the same request and the same copies of the sets and of the databases of the enrichments: those in use when the decision started. A copy replaced meanwhile serves the next decisions (see [Sets](../reference/expressions.md#sets) in the expression language reference).
+Each decision reads one consistent state. Every expression of a decision, whether a condition, an upstream header, a decision field or an expression of a custom metric, reads the same request and the same copies of the sets and of the databases of the enrichments: those in use when the decision started. A copy replaced meanwhile serves the next decisions (see [Sets](../reference/expressions.md#sets) in the expression language reference).
 
 tessera computes an enrichment only when an expression reads it, at the first read in a decision, and every later read in the same decision reuses the result: it looks the client address up in a database for `geo` and `asn`, and analyzes the `user-agent` header for `ua`. A request that a rule decides before any expression reads them computes nothing (see [When tessera computes an enrichment](../reference/expressions.md#when-tessera-computes-an-enrichment)). The records of recent `user-agent` headers stay in a cache of limited size that every decision shares, and a header found there is not analyzed again (see [`enrichment.user_agent.cache_entries`](../reference/configuration.md#enrichment-user-agent-cache-entries)).
 

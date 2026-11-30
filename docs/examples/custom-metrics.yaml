@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../public/config.schema.json
+# The databases are files next to this one.
+enrichment:
+  geo:
+    database: geo.mmdb
+  asn:
+    database: asn.mmdb
+
+sets:
+  served_hosts:
+    type: string
+    values: [www.example.com, shop.example.com]
+  watched_asns:
+    type: asn
+    values: [64496, 64500]
+
+policy:
+  default_action: allow
+  rules:
+    - name: hosting-networks
+      description: Networks of hosting providers.
+      action: deny
+      when: asn.number == 64500
+
+metrics:
+  custom:
+    geo_decisions:
+      description: Decisions by host, continent and country.
+      labels:
+        host: 'sets.served_hosts.contains(request.host) ? request.host : "other"'
+        continent: geo.continent.code
+        country: geo.country.code
+        action: decision.action
+      max_series: 5000
+    asn_denials:
+      description: Denials by host and watched autonomous system.
+      when: decision.action == "deny"
+      labels:
+        host: 'sets.served_hosts.contains(request.host) ? request.host : "other"'
+        asn: 'sets.watched_asns.contains(asn.number) ? string(asn.number) : "other"'
+        rule: decision.rule
+      max_series: 2000

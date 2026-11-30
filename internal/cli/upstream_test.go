@@ -141,7 +141,7 @@ policy:
   default_action: deny
 `, mmdbtest.CityDatabase(6), mmdbtest.ASNDatabase())
 	code, out, errOut := execute([]string{"config", "validate", "--config", path})
-	if code != 0 || out != "configuration valid\n" || errOut != "tessera: warning: enrichment.asn (line 3, column 3): the database is not used by any rule, upstream header or decision field\n" {
+	if code != 0 || out != "configuration valid\n" || errOut != "tessera: warning: enrichment.asn (line 3, column 3): the database is not used by any rule, upstream header, decision field or custom metric\n" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 	for _, tc := range []struct{ yaml, want string }{

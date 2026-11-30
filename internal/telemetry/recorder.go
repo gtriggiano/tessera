@@ -26,8 +26,9 @@ const (
 	QueueEvents = 4096
 	QueueBytes  = 4 << 20
 	// ReportInterval is the shortest time between two reports of the same
-	// kind: decision_logs_dropped, and evaluation_error or panic_recovered
-	// for the same rule and cause.
+	// kind: decision_logs_dropped, evaluation_error or panic_recovered for
+	// the same rule and cause, custom_metric_overflow for the same metric,
+	// and custom_metrics_dropped.
 	ReportInterval = 10 * time.Second
 	// MaxValueBytes bounds a value of a decision event that comes from the
 	// request.
@@ -51,6 +52,9 @@ type RecorderOptions struct {
 	// engine.Engine.DecisionFields does: it is called only for a decision
 	// event that is written, on the goroutine of the decision.
 	Fields func(engine.Decision) []engine.Field
+	// CustomMetrics are the names of the custom metrics, which bound the
+	// reports of custom_metric_overflow.
+	CustomMetrics []string
 
 	// The bounds, which tests lower: zero values select the constants.
 	maxEvents int
@@ -62,9 +66,10 @@ type RecorderOptions struct {
 // a bounded queue, which one goroutine writes to the destination: Decision
 // never waits for the destination, and when the queue is full the event is
 // dropped and counted. The same goroutine writes the reports of dropped
-// events, of indeterminate conditions and of recovered panics, at most one
-// per ReportInterval for each kind, rule and cause, so that a storm of them
-// neither floods the destination nor slows the requests.
+// events, of indeterminate conditions, of recovered panics, and of the
+// decisions that the custom metrics did not count, at most one per
+// ReportInterval for each kind, rule, cause and metric, so that a storm of
+// them neither floods the destination nor slows the requests.
 type Recorder struct {
 	decisions string
 	fields    func(engine.Decision) []engine.Field
@@ -90,12 +95,15 @@ type Recorder struct {
 	done   chan struct{}
 	wake   chan struct{}
 
-	// errors and panics are written once, by NewRecorder: the request path
-	// reads them without a lock. A slot that has occurrences to report is
+	// errors, panics, overflows and customDropped are written once, by
+	// NewRecorder: the request path and the workers of the custom metrics
+	// read them without a lock. A slot that has occurrences to report is
 	// dirty, and waits in pending, once, until the writer takes it.
-	errors  map[errorKey]*slot
-	panics  map[string]*slot
-	pending chan *slot
+	errors        map[errorKey]*slot
+	panics        map[string]*slot
+	overflows     map[string]*slot
+	customDropped *slot
+	pending       chan *slot
 
 	// The state of the writer goroutine: the dirty slots whose report is
 	// not due yet, in the order they became dirty.
@@ -110,11 +118,23 @@ type errorKey struct {
 	cause expr.Cause
 }
 
-// slot counts the occurrences of evaluation_error for one rule and cause, or
-// of panic_recovered for one rule.
+// slotKind is the event that a slot reports.
+type slotKind uint8
+
+const (
+	evaluationError slotKind = iota
+	panicRecovered
+	customMetricOverflow
+	customMetricsDropped
+)
+
+// slot counts the occurrences of evaluation_error for one rule and cause, of
+// panic_recovered for one rule, of custom_metric_overflow for one metric, or
+// of custom_metrics_dropped.
 type slot struct {
-	rule  string
-	cause expr.Cause // empty for panic_recovered
+	kind  slotKind
+	name  string     // the rule, or the metric of custom_metric_overflow
+	cause expr.Cause // of evaluation_error
 	total atomic.Uint64
 	dirty atomic.Bool
 	first atomic.Pointer[expr.Panic] // the first panic since the last report
@@ -150,6 +170,9 @@ func NewRecorder(dest *Shared, o RecorderOptions) *Recorder {
 		wake:     make(chan struct{}, 1),
 		errors:   map[errorKey]*slot{},
 		panics:   map[string]*slot{},
+
+		overflows:     map[string]*slot{},
+		customDropped: &slot{kind: customMetricsDropped},
 	}
 	r.logger = NewLogger(queueWriter{r}, o.Log)
 	r.reports = NewLogger(reportWriter{r}, o.Log)
@@ -161,12 +184,15 @@ func NewRecorder(dest *Shared, o RecorderOptions) *Recorder {
 			continue
 		}
 		for _, cause := range expr.Causes {
-			r.errors[errorKey{rule, cause}] = &slot{rule: rule, cause: cause}
+			r.errors[errorKey{rule, cause}] = &slot{kind: evaluationError, name: rule, cause: cause}
 		}
-		r.panics[rule] = &slot{rule: rule}
+		r.panics[rule] = &slot{kind: panicRecovered, name: rule}
+	}
+	for _, metric := range o.CustomMetrics {
+		r.overflows[metric] = &slot{kind: customMetricOverflow, name: metric}
 	}
 	// Each slot is in pending at most once: a send never blocks.
-	r.pending = make(chan *slot, len(r.errors)+len(r.panics))
+	r.pending = make(chan *slot, len(r.errors)+len(r.panics)+len(r.overflows)+1)
 	go r.run()
 	return r
 }
@@ -286,6 +312,20 @@ func (r *Recorder) Panic(p *expr.Panic) {
 	s.first.CompareAndSwap(nil, p)
 	r.count(s)
 }
+
+// CustomMetricOverflow counts a decision that the custom metric did not count
+// because it had its max_series series and the combination of the values of
+// its labels was new, for a custom_metric_overflow report. A metric that the
+// configuration does not have is not reported.
+func (r *Recorder) CustomMetricOverflow(metric string) {
+	if s := r.overflows[metric]; s != nil {
+		r.count(s)
+	}
+}
+
+// CustomMetricsDropped counts a decision that no custom metric counted
+// because their queue was full, for a custom_metrics_dropped report.
+func (r *Recorder) CustomMetricsDropped() { r.count(r.customDropped) }
 
 // count counts an occurrence in s. Only the occurrence that makes s dirty
 // hands it to the writer, and wakes it: the others cost an addition.
@@ -501,15 +541,20 @@ func (r *Recorder) report(final bool) {
 		}
 		count := total - s.sent
 		s.sent, s.at = total, now
-		if s.cause != "" {
-			r.reports.LogAttrs(ctx, slog.LevelWarn, "evaluation_error", slog.String("rule", s.rule), slog.String("cause", string(s.cause)), slog.Uint64("count", count))
-			continue
+		switch s.kind {
+		case evaluationError:
+			r.reports.LogAttrs(ctx, slog.LevelWarn, "evaluation_error", slog.String("rule", s.name), slog.String("cause", string(s.cause)), slog.Uint64("count", count))
+		case panicRecovered:
+			attrs := []slog.Attr{slog.String("rule", s.name), slog.Uint64("count", count)}
+			if first := s.first.Swap(nil); first != nil {
+				attrs = append(attrs, slog.String("error", panicError(first.Value)), slog.String("stack", cut(string(first.Stack), MaxStackBytes)))
+			}
+			r.reports.LogAttrs(ctx, slog.LevelError, "panic_recovered", attrs...)
+		case customMetricOverflow:
+			r.reports.LogAttrs(ctx, slog.LevelWarn, "custom_metric_overflow", slog.String("metric", s.name), slog.Uint64("overflow", count), slog.Uint64("overflow_total", total))
+		case customMetricsDropped:
+			r.reports.LogAttrs(ctx, slog.LevelWarn, "custom_metrics_dropped", slog.Uint64("dropped", count), slog.Uint64("dropped_total", total))
 		}
-		attrs := []slog.Attr{slog.String("rule", s.rule), slog.Uint64("count", count)}
-		if first := s.first.Swap(nil); first != nil {
-			attrs = append(attrs, slog.String("error", panicError(first.Value)), slog.String("stack", cut(string(first.Stack), MaxStackBytes)))
-		}
-		r.reports.LogAttrs(ctx, slog.LevelError, "panic_recovered", attrs...)
 	}
 	clear(r.waiting[len(kept):])
 	r.waiting = kept

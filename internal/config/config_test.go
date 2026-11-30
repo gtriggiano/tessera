@@ -322,6 +322,8 @@ policy:
   rules: []
 upstream:
   headers: {}
+metrics:
+  custom: {}
 `
 	if string(got) != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
@@ -617,6 +619,8 @@ policy:
       when: "true"
 upstream:
   headers: {}
+metrics:
+  custom: {}
 `
 	if _, policy, _ := strings.Cut(string(got), "\npolicy:\n"); "policy:\n"+policy != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)

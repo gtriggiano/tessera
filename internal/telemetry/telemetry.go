@@ -10,8 +10,8 @@
 // NewLogger writes events as they happen. A Recorder writes the events about
 // decisions without ever making a decision wait for the output: the decision
 // events through a bounded queue, and the reports of dropped events,
-// indeterminate conditions and recovered panics, rate-limited, from its
-// writer goroutine.
+// indeterminate conditions, recovered panics and the decisions that the
+// custom metrics did not count, rate-limited, from its writer goroutine.
 package telemetry
 
 import (

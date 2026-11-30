@@ -13,6 +13,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
+	"github.com/gtriggiano/tessera/internal/config"
+	"github.com/gtriggiano/tessera/internal/custommetrics"
+	"github.com/gtriggiano/tessera/internal/engine"
 	"github.com/gtriggiano/tessera/internal/useragent"
 )
 
@@ -28,16 +31,64 @@ type family struct {
 	buckets string
 }
 
+// testCustomMetric is the custom metric of the registry of the tests.
+const testCustomMetric = "geo_decisions"
+
+// withCustomMetrics registers in m the custom metrics of serve for a
+// configuration with testCustomMetric, a metric with a condition.
+func withCustomMetrics(t *testing.T, m *Metrics) {
+	t.Helper()
+	e, err := engine.New(engine.Policy{DefaultAction: engine.Deny, Metrics: []engine.Metric{{
+		Name: testCustomMetric, When: `decision.action == "deny"`,
+		Labels: []engine.NamedExpression{{Name: "host", Expression: "request.host"}, {Name: "action", Expression: "decision.action"}},
+	}}}, engine.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom, err := custommetrics.New(custommetrics.Options{Engine: e, Metrics: []custommetrics.Metric{
+		{Name: testCustomMetric, FQName: config.CustomMetricName(testCustomMetric), Help: "Decisions.", MaxSeries: 10},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(custom.Stop)
+	if err := m.Register(custom); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// described returns the names of the metrics that m describes.
+func described(t *testing.T, m *Metrics) []string {
+	t.Helper()
+	descs := make(chan *prometheus.Desc)
+	go func() {
+		m.registry.Describe(descs)
+		close(descs)
+	}()
+	var names []string
+	for d := range descs {
+		match := fqName.FindStringSubmatch(d.String())
+		if match == nil {
+			t.Fatalf("cannot read the name of %s", d)
+		}
+		names = append(names, match[1])
+	}
+	return names
+}
+
 // exportedFamilies returns the tessera_ families of the registry that serve
-// builds. A gather leaves out a family without series, such as a vector
-// without children: the test fails on a registered family that it does not
-// see, so that no family escapes the comparison.
+// builds, with custom metrics, but for the custom metrics themselves, whose
+// names start with config.CustomMetricPrefix. A gather leaves out a family
+// without series, such as a vector without children: the test fails on a
+// registered family that it does not see, so that no family escapes the
+// comparison.
 func exportedFamilies(t *testing.T) map[string]family {
 	t.Helper()
 	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	withCustomMetrics(t, m)
 	got := map[string]family{}
 	for name, f := range gather(t, m) {
-		if !strings.HasPrefix(name, namespace+"_") {
+		if !strings.HasPrefix(name, namespace+"_") || strings.HasPrefix(name, config.CustomMetricPrefix) {
 			continue
 		}
 		e := family{typ: strings.ToLower(f.GetType().String())}
@@ -54,23 +105,36 @@ func exportedFamilies(t *testing.T) map[string]family {
 		slices.Sort(e.labels)
 		got[name] = e
 	}
-	descs := make(chan *prometheus.Desc)
-	go func() {
-		m.registry.Describe(descs)
-		close(descs)
-	}()
-	for d := range descs {
-		match := fqName.FindStringSubmatch(d.String())
-		if match == nil {
-			t.Fatalf("cannot read the name of %s", d)
-		}
-		if name := match[1]; strings.HasPrefix(name, namespace+"_") {
+	for _, name := range described(t, m) {
+		if strings.HasPrefix(name, namespace+"_") && !strings.HasPrefix(name, config.CustomMetricPrefix) {
 			if _, ok := got[name]; !ok {
 				t.Errorf("%s is registered but has no series here: make an observation in this test", name)
 			}
 		}
 	}
 	return got
+}
+
+// TestCustomMetricPrefix keeps config.CustomMetricPrefix for the custom
+// metrics: no metric of tessera's own starts with it, with or without custom
+// metrics, and the custom metrics are the only ones that do.
+func TestCustomMetricPrefix(t *testing.T) {
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	for _, name := range described(t, m) {
+		if strings.HasPrefix(name, config.CustomMetricPrefix) {
+			t.Errorf("%s starts with %s, which is reserved for the custom metrics", name, config.CustomMetricPrefix)
+		}
+	}
+	withCustomMetrics(t, m)
+	var custom []string
+	for _, name := range described(t, m) {
+		if strings.HasPrefix(name, config.CustomMetricPrefix) {
+			custom = append(custom, name)
+		}
+	}
+	if want := []string{config.CustomMetricName(testCustomMetric)}; !slices.Equal(custom, want) {
+		t.Errorf("the metrics with the prefix of the custom metrics are %v, want %v", custom, want)
+	}
 }
 
 var (

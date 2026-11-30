@@ -156,7 +156,7 @@ func TestServeUserAgentWithoutCache(t *testing.T) {
 	if err := unused.stop(); err != nil {
 		t.Fatal(err)
 	}
-	if events := unused.events(); len(events) < 2 || events[1] != `level=warn msg=config_warning key=enrichment.user_agent warning="the enrichment is not used by any rule, upstream header or decision field"` {
+	if events := unused.events(); len(events) < 2 || events[1] != `level=warn msg=config_warning key=enrichment.user_agent warning="the enrichment is not used by any rule, upstream header, decision field or custom metric"` {
 		t.Errorf("events:\n%s", strings.Join(events, "\n"))
 	}
 }

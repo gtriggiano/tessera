@@ -28,6 +28,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         { text: 'Sets', link: '/guide/sets' },
         { text: 'Policy rules', link: '/guide/policy-rules' },
         { text: 'Responses and logs', link: '/guide/responses-and-logs' },
+        { text: 'Custom metrics', link: '/guide/custom-metrics' },
       ],
     },
   ],

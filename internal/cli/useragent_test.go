@@ -170,7 +170,7 @@ response: status 403
 // on ua without it.
 func TestConfigValidateUserAgent(t *testing.T) {
 	code, out, errOut := execute([]string{"config", "validate", "--config", writeConfig(t, "enrichment:\n  user_agent: {}\npolicy:\n  default_action: deny\n")})
-	if code != 0 || out != "configuration valid\n" || errOut != "tessera: warning: enrichment.user_agent (line 2, column 3): the enrichment is not used by any rule, upstream header or decision field\n" {
+	if code != 0 || out != "configuration valid\n" || errOut != "tessera: warning: enrichment.user_agent (line 2, column 3): the enrichment is not used by any rule, upstream header, decision field or custom metric\n" {
 		t.Fatalf("unused: code=%d stdout=%q stderr=%q", code, out, errOut)
 	}
 	code, out, errOut = execute([]string{"config", "validate", "--config", writeConfig(t, userAgentConfig)})

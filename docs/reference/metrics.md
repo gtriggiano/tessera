@@ -1,10 +1,10 @@
 ---
-description: "Every Prometheus metric that tessera serve exports on the admin listener, with its type and labels."
+description: "Every Prometheus metric that tessera serve exports on the admin listener, with its type and labels, and the custom metrics that the configuration defines."
 ---
 
 # Metrics reference
 
-`tessera serve` exports Prometheus metrics on the admin listener, at [`/metrics`](./admin-endpoints.md#metrics). This page lists every metric whose name starts with `tessera_`, with its type and its labels, and names the standard Go and process metrics exported next to them. Metric names, types and labels are part of the [public interface](./versioning.md#public-interface) of **tessera**.
+`tessera serve` exports Prometheus metrics on the admin listener, at [`/metrics`](./admin-endpoints.md#metrics). This page lists every metric of **tessera**'s own, whose name starts with `tessera_`, with its type and its labels, describes the [custom metrics](#custom-metrics) that the configuration defines, and names the standard Go and process metrics exported next to them. Metric names, types and labels are part of the [public interface](./versioning.md#public-interface) of tessera.
 
 | Metric | Type | Labels |
 | --- | --- | --- |
@@ -29,8 +29,12 @@ description: "Every Prometheus metric that tessera serve exports on the admin li
 | [`tessera_enrichment_database_refresh_duration_seconds`](#tessera-enrichment-database-refresh-duration-seconds) | histogram | `database` |
 | [`tessera_enrichment_user_agent_cache_lookups_total`](#tessera-enrichment-user-agent-cache-lookups-total) | counter | `result` |
 | [`tessera_enrichment_user_agent_cache_entries`](#tessera-enrichment-user-agent-cache-entries) | gauge | none |
+| [`tessera_custom_metric_series`](#tessera-custom-metric-series) | gauge | `metric` |
+| [`tessera_custom_metric_overflow_total`](#tessera-custom-metric-overflow-total) | counter | `metric` |
+| [`tessera_custom_metric_errors_total`](#tessera-custom-metric-errors-total) | counter | `metric`, `expression`, `cause` |
+| [`tessera_custom_metric_dropped_total`](#tessera-custom-metric-dropped-total) | counter | none |
 
-Every series exists from startup, at zero for a counter: the values of the labels come from the configuration and from fixed lists, never from a request, so the number of series depends on the configuration alone. A thousand hosts, paths or client addresses add no series.
+Every series of these metrics exists from startup, at zero for a counter: the values of the labels come from the configuration and from fixed lists, never from a request, so the number of series depends on the configuration alone. A thousand hosts, paths or client addresses add no series. The [custom metrics](#custom-metrics) are the exception: the values of their labels are what your expressions compute for each request, and their series appear as tessera counts them, up to a ceiling that you set.
 
 ## Build and configuration
 
@@ -285,6 +289,71 @@ The lookups of a user-agent header in the cache of the analysis, one for each de
 **Labels:** none
 
 The headers whose records the cache holds, read at each scrape. It never exceeds [`enrichment.user_agent.cache_entries`](./configuration.md#enrichment-user-agent-cache-entries).
+
+## Custom metrics
+
+The custom metrics are the counters of the decisions that [`metrics.custom`](./configuration.md#metrics-custom) defines: each one is a counter named `tessera_x_<name>_total`, with the labels of [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) and the `# HELP` text of [`metrics.custom.<name>.description`](./configuration.md#metrics-custom-name-description). No metric of tessera's own starts with `tessera_x_`. Without `metrics.custom`, `/metrics` has no custom metric and none of the four metrics of this section. [Count decisions with custom metrics](../guide/custom-metrics.md) shows how to write them.
+
+```text
+# HELP tessera_x_geo_decisions_total Decisions by host, continent and country.
+# TYPE tessera_x_geo_decisions_total counter
+tessera_x_geo_decisions_total{action="allow",continent="EU",country="IT",host="www.example.com"} 4508
+tessera_x_geo_decisions_total{action="deny",continent="-",country="-",host="other"} 12
+```
+
+- **Series.** A series appears when tessera counts the first decision with its values, not at startup, and never goes away while tessera runs. A metric has at most [`max_series`](./configuration.md#metrics-custom-name-max-series) series: when it has them all, a decision with a new combination of values is not counted, and [`tessera_custom_metric_overflow_total`](#tessera-custom-metric-overflow-total) counts it; the existing series go on counting. Which series a full metric holds depends on the order in which the decisions came, and can differ after a restart and between replicas.
+- **Values.** A label whose expression fails, gives an empty string or gives a string that is not valid UTF-8 has the value `-`; a value longer than 128 bytes is cut at a character boundary. Only the failures and the strings that are not valid UTF-8 are counted, in [`tessera_custom_metric_errors_total`](#tessera-custom-metric-errors-total).
+- **Order of the labels.** The labels of a series are in the order of their names, as for every metric.
+- **Concurrent scrapes.** tessera collects the series of the custom metrics for one scrape at a time: a scrape of `/metrics` that comes while another is collecting them waits until that one has them all, then collects its own. Its response is the one it would get alone.
+
+### When tessera counts
+
+tessera answers Envoy first, and counts the decision in the custom metrics afterwards, in the background, so that the response never waits for them:
+
+1. After the decision, its metrics and its [`decision`](./logs.md#decision) event, tessera puts the decision in a queue of at most 4096 decisions and 8 MiB of their requests, an estimate of the memory that each holds: the bytes of its method, host, path, query and headers, an eighth more for the rounding of the memory, a fixed amount for each header and a fixed amount for the rest.
+2. Workers, as many as the processors that the Go runtime uses (`GOMAXPROCS`), take the decisions from the queue. For each metric, a worker evaluates [`when`](./configuration.md#metrics-custom-name-when), then, when it is true, the labels, with what the decision read: the same request, the same copies of the sets and of the databases, and the records of the enrichments.
+3. A decision that does not fit the queue is dropped: no custom metric counts it, [`tessera_custom_metric_dropped_total`](#tessera-custom-metric-dropped-total) counts it, and [`custom_metrics_dropped`](./logs.md#custom-metrics-dropped) reports it. tessera never waits for room in the queue.
+4. During a shutdown, the workers stop once the calls in progress have finished or been cancelled (see [Signals of `serve`](./cli.md#signals-of-serve)), and the decisions still in the queue are not counted, nor dropped.
+
+Under overload, when the processors are busy, the queue fills up and the custom metrics count fewer decisions than [`tessera_decisions_total`](#tessera-decisions-total). A scrape can also see a decision in `tessera_decisions_total` before the custom metrics count it. Otherwise, for each custom metric, the sum of the values of its series, its overflows and the decisions that its `when` left out, because it was false or could not be evaluated, equals the sum of `tessera_decisions_total` less `tessera_custom_metric_dropped_total`.
+
+### `tessera_custom_metric_series`
+
+**Type:** gauge\
+**Labels:** `metric`
+
+The series of each custom metric, by `metric`, the name of the metric in `metrics.custom`, such as `geo_decisions`: at most its `max_series`. Alert when it approaches `max_series`, before the metric starts to overflow.
+
+### `tessera_custom_metric_overflow_total`
+
+**Type:** counter\
+**Labels:** `metric`
+
+The decisions that a custom metric did not count because it had its `max_series` series and the combination of the values of its labels was new, by `metric`. [`custom_metric_overflow`](./logs.md#custom-metric-overflow) reports them too. A value that grows means that a label has more values than you expected: see [Keep the series few](../guide/custom-metrics.md#keep-the-series-few).
+
+### `tessera_custom_metric_errors_total`
+
+**Type:** counter\
+**Labels:** `metric`, `expression`, `cause`
+
+The expressions of the custom metrics that failed, by `metric`, `expression` and `cause`. `expression` is `when` for the condition, and `labels.<label>` for a label, such as `labels.country`. Each label of a metric has a series for each cause, and so has its `when`, unless the metric has none or its `when` is the literal `true`, which cannot fail.
+
+| `cause` | The expression |
+| --- | --- |
+| `client_ip_missing` | Read `client.ip`, `geo` or `asn`, and the request had no client address. |
+| `expression` | Failed otherwise, such as on a missing header, a failed conversion, or the cost limit; or, for a label, gave a string that is not valid UTF-8. |
+| `panic` | Made tessera fail while it evaluated the expression, which it recovered (see [`panic_recovered`](./logs.md#panic-recovered)). |
+| `set_unavailable` | Looked a value up in a set that was unavailable, with [`on_unavailable: fail`](./configuration.md#sets-name-on-unavailable). |
+| `database_error` | Read [`geo` or `asn`](./expressions.md#geo), and tessera could not read the record of the client address in the database. |
+
+A `when` that fails leaves the decision out of the metric. A label that fails has the value `-`, and the decision is counted. A label whose expression gives an empty string has the value `-` too, but is not counted here. No log event reports these errors.
+
+### `tessera_custom_metric_dropped_total`
+
+**Type:** counter\
+**Labels:** none
+
+The decisions that no custom metric counted because their queue was full (see [When tessera counts](#when-tessera-counts)). [`custom_metrics_dropped`](./logs.md#custom-metrics-dropped) reports them too.
 
 ## Go and process metrics
 

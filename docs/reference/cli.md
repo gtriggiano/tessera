@@ -93,7 +93,7 @@ SIGTERM or SIGINT starts a graceful shutdown:
 1. [`shutdown_started`](./logs.md#shutdown-started) is logged. `/readyz` answers 503 and the gRPC health service `NOT_SERVING`, and [`not_ready`](./logs.md#not-ready) is logged.
 2. For [`server.drain_delay`](./configuration.md#server-drain-delay), both listeners keep answering as before, so that Envoy and the orchestrator see the change and stop sending requests.
 3. The gRPC listener closes, every client is asked to close its connection, and the calls in progress finish, for at most [`server.shutdown_timeout`](./configuration.md#server-shutdown-timeout). A connection whose client has sent nothing is closed at once.
-4. The checks of the files of the sets and of the databases stop, within the same deadline. A check in progress is cut short, and changes nothing.
+4. The [custom metrics](./metrics.md#when-tessera-counts) stop counting: the decisions still in their queue are not counted. The checks of the files of the sets and of the databases stop, within the same deadline. A check in progress is cut short, and changes nothing.
 5. The admin listener closes, within the same deadline. A connection that has not sent a request is closed at once.
 6. The [`decision`](./logs.md#decision) events still in their [queue](./logs.md#the-queue-of-decision-events) are written, within the same deadline.
 7. [`shutdown_complete`](./logs.md#shutdown-complete) is logged with `outcome=drained`.
@@ -117,7 +117,7 @@ Give the orchestrator a grace period longer than `server.drain_delay` plus `serv
 
 ## `tessera eval`
 
-Shows how the policy of a configuration decides a request that the flags describe, without Envoy: the attributes that the rules read, the outcome of each rule up to the one that decides, the decision, and the [upstream headers](#upstream-headers) of a request that Envoy sends on. It loads the [sets](#sets) and the [enrichments](#enrichments) as `tessera serve` does, writes no [log event](./logs.md), changes no [metric](./metrics.md), and opens no socket.
+Shows how the policy of a configuration decides a request that the flags describe, without Envoy: the attributes that the rules read, the outcome of each rule up to the one that decides, the decision, the [upstream headers](#upstream-headers) of a request that Envoy sends on, and the series that each [custom metric](#custom-metrics) counts the decision in. It loads the [sets](#sets) and the [enrichments](#enrichments) as `tessera serve` does, writes no [log event](./logs.md), changes no [metric](./metrics.md), and opens no socket.
 
 With the configuration of [A complete example](../guide/policy-rules.md#a-complete-example), in a file named `rules.yaml`:
 
@@ -403,14 +403,96 @@ tessera eval --config upstream.yaml --ip 203.0.113.7 --output json
 {"attributes":[{"name":"asn.number","value":"0"}],"rules":[{"name":"hosting-networks","description":"Networks of hosting providers.","action":"deny","mode":"enforce","result":"false"}],"decision":{"action":"allow","enforced":true,"rule":"default","reason":"default"},"upstream":{"set":{"x-client-country":"JP"},"remove":["x-client-asn","x-client-city"]}}
 ```
 
+### Custom metrics
+
+For every decision, an allow or a denial, `tessera eval` shows what each custom metric of [`metrics.custom`](./configuration.md#metrics-custom) counts, in a last block, after the upstream headers or after the decision: one line for each metric, in the order of the names. A metric that counts the decision shows the series that it counts it in, as `/metrics` writes it: the exported name, then the labels in the order of their names, each with its value in double quotes. When the expression of a label failed, or gave a string that is not valid UTF-8, the series is followed by two spaces, `failed: `, and each such label with its cause, in the order of their names: `failed: country (client_ip_missing), tag (expression)`. A label whose value is `-` because its expression gave an empty string is not listed. A metric that does not count it shows its name, two spaces, and `not counted (when is false)`, or `not counted (when is indeterminate: <cause>)` when its [`when`](./configuration.md#metrics-custom-name-when) cannot be evaluated. A configuration without custom metrics has no such block.
+
+With this configuration in a file named `custom-metrics.yaml`, and the databases `geo.mmdb` and `asn.mmdb` next to it:
+
+<<< @/examples/custom-metrics.yaml{yaml}
+
+```sh
+tessera eval --config custom-metrics.yaml --ip 192.0.2.7 --host www.example.com
+```
+
+```text
+asn.number  64496
+
+hosting-networks  false  Networks of hosting providers.
+
+decision: allow (rule default, reason default)
+
+tessera_x_asn_denials_total  not counted (when is false)
+tessera_x_geo_decisions_total{action="allow",continent="EU",country="IT",host="www.example.com"}
+```
+
+A denial, from a network of hosting providers, to a host that the set `served_hosts` does not hold:
+
+```sh
+tessera eval --config custom-metrics.yaml --ip 198.51.100.7 --host api.example.com
+```
+
+```text
+asn.number  64500
+
+hosting-networks  true -> deny  Networks of hosting providers.
+
+decision: deny (rule hosting-networks, reason rule)
+response: status 403
+
+tessera_x_asn_denials_total{asn="64500",host="other",rule="hosting-networks"}
+tessera_x_geo_decisions_total{action="deny",continent="NA",country="US",host="other"}
+```
+
+Without `--ip`, the request has no client address: the expressions that read `geo` or `asn` fail, a label whose expression fails has the value `-`, and the line names it with its cause.
+
+```sh
+tessera eval --config custom-metrics.yaml --host www.example.com
+```
+
+```text
+asn.number  missing
+
+hosting-networks  indeterminate: client_ip_missing -> deny  Networks of hosting providers.
+
+decision: deny (rule hosting-networks, reason error: client_ip_missing)
+response: status 403
+
+tessera_x_asn_denials_total{asn="-",host="www.example.com",rule="hosting-networks"}  failed: asn (client_ip_missing)
+tessera_x_geo_decisions_total{action="deny",continent="-",country="-",host="www.example.com"}  failed: continent (client_ip_missing), country (client_ip_missing)
+```
+
+The same request, with `--output json`:
+
+```sh
+tessera eval --config custom-metrics.yaml --host www.example.com --output json
+```
+
+```json
+{"attributes":[{"name":"asn.number","missing":true}],"rules":[{"name":"hosting-networks","description":"Networks of hosting providers.","action":"deny","mode":"enforce","result":"indeterminate","cause":"client_ip_missing"}],"decision":{"action":"deny","enforced":true,"rule":"hosting-networks","reason":"error","error":"client_ip_missing","response":{"status":403,"body":"","headers":{}}},"metrics":[{"name":"tessera_x_asn_denials_total","counted":true,"labels":{"asn":"-","host":"www.example.com","rule":"hosting-networks"},"errors":{"asn":"client_ip_missing"}},{"name":"tessera_x_geo_decisions_total","counted":true,"labels":{"action":"deny","continent":"-","country":"-","host":"www.example.com"},"errors":{"continent":"client_ip_missing","country":"client_ip_missing"}}]}
+```
+
+The denial from the network of hosting providers, with `--output json`:
+
+```sh
+tessera eval --config custom-metrics.yaml --ip 198.51.100.7 --host api.example.com --output json
+```
+
+```json
+{"attributes":[{"name":"asn.number","value":"64500"}],"rules":[{"name":"hosting-networks","description":"Networks of hosting providers.","action":"deny","mode":"enforce","result":"true"}],"decision":{"action":"deny","enforced":true,"rule":"hosting-networks","reason":"rule","response":{"status":403,"body":"","headers":{}}},"metrics":[{"name":"tessera_x_asn_denials_total","counted":true,"labels":{"asn":"64500","host":"other","rule":"hosting-networks"}},{"name":"tessera_x_geo_decisions_total","counted":true,"labels":{"action":"deny","continent":"NA","country":"US","host":"other"}}]}
+```
+
+`tessera eval` evaluates the metrics of one decision, at once: it shows the series that a metric counts the decision in even when the metric already has [`max_series`](./configuration.md#metrics-custom-name-max-series) series on a server, which would not count it.
+
 ### The output
 
-The text output has three blocks, and a fourth for the upstream headers:
+The text output has three blocks, a fourth for the upstream headers, and a last one for the custom metrics:
 
 1. **The attributes** that the conditions of the rules evaluated read, sorted by name, with their values: a string in double quotes; `client.ip`, a bool and an integer without them; a number without them, always with a decimal point, as a CEL `double` literal has one: `52.0`, not `52`, also inside an object; an object or a list of [`geo`](./expressions.md#geo), or an object of [`ua`](./expressions.md#ua), that a rule reads whole, such as `geo.location` in `has(geo.location)`, `geo.subdivisions` in `exists` or `ua.browser` in `ua.browser == ua.browser`, as a CEL literal without quotes around it, its strings in double quotes: `{code: "IT", name: "Italy", in_eu: true}` for `geo.country`, `{code: "EU", name: "Europe"}` for `geo.continent`, `{lat: 41.8919, lon: 12.5113}` for `geo.location`, `[{code: "62", name: "Lazio"}, {code: "RM", name: "Rome"}]` or `[]` for `geo.subdivisions`, `{name: "Chrome", version: "131.0.6778", major: 131, minor: 0}` for `ua.browser`, `{name: "Windows", version: "10.0.0", major: 10, minor: 0}` for `ua.os`, and `{name: "", description: ""}` for `ua.bot` of a client that is not a bot; and `missing` for an attribute or a header that the request does not have. A field of an object shows under its own name, such as `geo.country.code` or `ua.browser.name`, and a read of an item of `geo.subdivisions`, such as `geo.subdivisions[0].code`, shows the whole list. An attribute of `geo` or `asn` is `missing` without a client address, or when tessera cannot read the record of the address in the database, and `geo.location` and its coordinates are `missing` for a record without a location. An attribute of `ua` is `missing` only when tessera fails while it analyzes the header. A rule that reads the whole map `request.headers`, such as with `exists`, shows every header. The values of the [secret headers](./configuration.md#secret-headers) are shown as `[REDACTED]`.
 2. **The rules**, in order, up to the one that decides, each with the outcome of its condition: `true`, `false`, or `indeterminate` followed by its cause (`client_ip_missing`, `expression`, `panic`, `set_unavailable` or `database_error`), then `-> allow` or `-> deny` for the rule that decides, or `(audit)` for a rule in `audit` mode, then its description, on one line.
 3. **The decision**: its action, the rule that decided or `default`, and the reason (`rule`, `default`, or `error` followed by the cause), with `not enforced: policy.mode is audit` when [`policy.mode: audit`](./configuration.md#policy-mode) allows a denied request; for a denial, the status of the response.
 4. **The upstream headers**, for a request that Envoy sends on, when the configuration has some: each header, in the order of the names, with its value in double quotes, or `removed` when its expression gives an empty string, fails or gives a value that cannot be sent. The value of a header whose expression reads a secret header of the request, in any spelling, or reads the map `request.headers` otherwise than by a literal name, such as with `exists` or a key that is not a literal, is shown as `[REDACTED]`: Envoy receives the value, `tessera eval` does not print it.
+5. **The custom metrics**, when the configuration has some: each metric, in the order of the names, with the series that it counts the decision in, `tessera_x_<name>_total{<label>="<value>",...}`, its labels in the order of their names and their values escaped as `/metrics` escapes them, a backslash as `\\`, a double quote as `\"` and a line feed as `\n`, and `-` for a label without a value, followed, when some labels failed, by two spaces, `failed: ` and each of them with its cause, `<label> (<cause>)`, in the order of their names and separated by `, `; or the name followed by `not counted (when is false)` or `not counted (when is indeterminate: <cause>)`.
 
 `--output json` writes one JSON object on one line:
 
@@ -430,6 +512,7 @@ tessera eval --config rules.yaml \
 | `rules` | The rules evaluated, in order: `name`, `description` (absent when empty), `action`, `mode`, `result` (`true`, `false` or `indeterminate`), and `cause` with `indeterminate`. |
 | `decision` | `action`, `enforced`, `rule`, `reason`; `error`, the cause, with the reason `error`; `audit_rules` and `indeterminate_rules`, absent when empty; `response`, for a denial: `status`, `body` and `headers`, by name. |
 | `upstream` | Only for a request that Envoy sends on, when the configuration has upstream headers: `set`, the headers that tessera sets, by name, with their values, redacted as in the text output, and `remove`, the names of the headers that it removes, in the order of the names. Either can be empty. |
+| `metrics` | Only for a configuration with custom metrics: one object for each metric, in the order of the names, with `name`, the exported name, and `counted`; with `counted: true`, `labels`, the values of the labels by name, and `errors`, the causes of the labels that failed, by name, absent when none did; otherwise `when`, `false` or `indeterminate`, and `cause` with `indeterminate`. |
 
 ### Exit status of `eval`
 
@@ -449,7 +532,7 @@ tessera eval --config rules.yaml \
 tessera config validate --config config.yaml
 ```
 
-Reads the [selected file](#configuration-file), checks it as the [configuration reference](./configuration.md) describes, compiles the conditions of the rules, the upstream headers and the decision fields, reads the file of every [set](./configuration.md#sets) and every [database](./configuration.md#enrichment), and prints `configuration valid`. It opens no socket:
+Reads the [selected file](#configuration-file), checks it as the [configuration reference](./configuration.md) describes, compiles the conditions of the rules, the upstream headers, the decision fields and the expressions of the custom metrics, reads the file of every [set](./configuration.md#sets) and every [database](./configuration.md#enrichment), and prints `configuration valid`. It opens no socket:
 
 ```text
 configuration valid
@@ -475,12 +558,22 @@ tessera: sets.stores.file (line 9, column 11): line 3, column 88 of the file: fe
 
 [Error messages](./configuration.md#error-messages) describes their form.
 
-A warning is a problem that does not make the configuration invalid. `tessera config validate` prints each warning on standard error, in the order of the file, then `configuration valid` on standard output, and exits with status 0. The warnings are a set or a database that no rule, [upstream header](./configuration.md#upstream-headers) or [decision field](./configuration.md#log-decision-fields) reads, which tessera loads and checks all the same, and the analysis of the user-agent header, [`enrichment.user_agent`](./configuration.md#enrichment-user-agent), when none of them reads `ua`:
+A warning is a problem that does not make the configuration invalid. `tessera config validate` prints each warning on standard error, in the order of the file, then `configuration valid` on standard output, and exits with status 0. The warnings are a set or a database that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads, which tessera loads and checks all the same, the analysis of the user-agent header, [`enrichment.user_agent`](./configuration.md#enrichment-user-agent), when none of them reads `ua`, and a label of a custom metric whose value can be an attribute whose values clients choose, as [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) describes:
 
 ```text
-tessera: warning: sets.office (line 3, column 3): the set is not used by any rule, upstream header or decision field
-tessera: warning: enrichment.asn (line 9, column 3): the database is not used by any rule, upstream header or decision field
-tessera: warning: enrichment.user_agent (line 11, column 3): the enrichment is not used by any rule, upstream header or decision field
+tessera: warning: sets.office (line 3, column 3): the set is not used by any rule, upstream header, decision field or custom metric
+tessera: warning: enrichment.asn (line 9, column 3): the database is not used by any rule, upstream header, decision field or custom metric
+tessera: warning: enrichment.user_agent (line 11, column 3): the enrichment is not used by any rule, upstream header, decision field or custom metric
+tessera: warning: metrics.custom.geo_decisions.labels.host (line 21, column 15): the label reads request.host, whose values clients choose: only max_series bounds its series
+```
+
+With custom metrics, `tessera config validate` prints on standard output, after the warnings and before `configuration valid`, the largest number of series of each metric, its [`max_series`](./configuration.md#metrics-custom-name-max-series), in the order of the names, then their sum, the largest number of series that the custom metrics add to `/metrics`. For `custom-metrics.yaml` of [Custom metrics](#custom-metrics):
+
+```text
+tessera_x_asn_denials_total: at most 2000 series
+tessera_x_geo_decisions_total: at most 5000 series
+custom metrics: at most 7000 series
+configuration valid
 ```
 
 `tessera serve` writes the same warnings as [`config_warning`](./logs.md#config-warning) events.
@@ -523,6 +616,8 @@ policy:
   rules: []
 upstream:
   headers: {}
+metrics:
+  custom: {}
 ```
 
 - A value that contains an [environment variable substitution](./configuration.md#environment-variables) is printed as `'[REDACTED]'`.
@@ -534,6 +629,7 @@ upstream:
 - The sets are sorted by name. Each shows the keys of its source only: `type`, `values` and `max_entries` for a set of values, and every key but `values` for a set with a file, whose relative path is printed as an absolute path. A value of `values` is printed as a string, `"64496"` for the integer `64496`.
 - Each rule shows `name`, `description`, `action`, `mode` and `when`, in this order and with their defaults, and its `response` with only the keys that the file writes: the others come from `policy.deny_response`.
 - The decision fields and the upstream headers are sorted by their names, which keep the case of the file.
+- The custom metrics are sorted by name, each with `description`, `when`, with their defaults, `labels`, sorted by name, and `max_series`.
 
 The output is meant for reading. Because of the redacted values, it is not always a valid configuration.
 

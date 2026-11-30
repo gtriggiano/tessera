@@ -4,7 +4,7 @@ description: "What an enrichment is, and how to get the MaxMind databases that g
 
 # Enrich requests
 
-An enrichment is a group of attributes that **tessera** derives from the request, such as the country or the autonomous system of the client address, or the browser that the `user-agent` header names. Every expression can read them, in a condition, an upstream header or a decision field, and tessera computes them only when an expression reads them, once per decision. This page describes the enrichments that tessera has today, `geo`, `asn` and `ua`. It shows how to get the files that `geo` and `asn` read from MaxMind, keep them up to date with MaxMind's `geoipupdate` in Docker, in Kubernetes or in an image, configure tessera to read them, check that it loads every new release, and use them in rules; then how to recognize the client software with `ua`, which reads no file.
+An enrichment is a group of attributes that **tessera** derives from the request, such as the country or the autonomous system of the client address, or the browser that the `user-agent` header names. Every expression can read them, in a condition, an upstream header, a decision field or a custom metric, and tessera computes them only when an expression reads them, once per decision. This page describes the enrichments that tessera has today, `geo`, `asn` and `ua`. It shows how to get the files that `geo` and `asn` read from MaxMind, keep them up to date with MaxMind's `geoipupdate` in Docker, in Kubernetes or in an image, configure tessera to read them, check that it loads every new release, and use them in rules; then how to recognize the client software with `ua`, which reads no file.
 
 Enrichments come after the client address in the [path of a request](./how-tessera-works.md#enrichments): `geo` and `asn` describe the address that [Set the client address](./client-address.md) chooses, `ua` the software that sent the request, and the [policy rules](./policy-rules.md) read them next to the request and the [sets](./sets.md).
 
@@ -292,7 +292,7 @@ policy:
 
 - tessera reads each database whole into memory: see [`enrichment.geo.database`](../reference/configuration.md#enrichment-geo-database) for the formats that it reads and the memory that a database takes.
 - `geo` and `asn` look up the client address, `client.ip`. Behind a load balancer or a CDN, declare where tessera reads it: see [Set the client address](./client-address.md).
-- A database that no rule, upstream header or decision field reads is loaded all the same, and [`tessera config validate`](../reference/cli.md#tessera-config-validate) warns about it.
+- A database that no rule, upstream header, decision field or custom metric reads is loaded all the same, and [`tessera config validate`](../reference/cli.md#tessera-config-validate) warns about it.
 
 ## Check that tessera loads the databases
 
@@ -376,7 +376,7 @@ upstream:
     x-client-country: geo.country.code
 ```
 
-[Send headers to the upstream](./responses-and-logs.md#send-headers-to-the-upstream) shows what the upstream can trust in such a header, and [Log the decisions](./responses-and-logs.md#log-the-decisions) what a decision field can read.
+[Send headers to the upstream](./responses-and-logs.md#send-headers-to-the-upstream) shows what the upstream can trust in such a header, and [Log the decisions](./responses-and-logs.md#log-the-decisions) what a decision field can read. To count the decisions by country, by autonomous system or by bot, use a custom metric: see [Count decisions with custom metrics](./custom-metrics.md).
 
 ## Recognize the client software
 

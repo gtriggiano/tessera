@@ -76,7 +76,7 @@ tessera: server.drain_delay (line 3, column 16): expected a duration with units,
 - A YAML syntax error reports the line where the parser stopped, which can be before the mistake, with column 1: `configuration (line 2, column 1): invalid YAML syntax`. Some syntax errors, such as invalid UTF-8, have no line: `configuration: invalid YAML syntax`.
 - An unknown key is reported by its path, unless it is not a lowercase name of letters, digits and underscores: then it is reported as `<unknown>`.
 - The path of an item of a list has its index, from 0: `policy.rules[2].name`. An error about a key of a mapping of strings or of expressions, such as a header name, names the mapping and has the position of the key. An error in an expression of a mapping of expressions names the mapping too, such as `upstream.headers`, and has the position of the error in the expression.
-- The path of a key of a set has the name of the set: `sets.partners.file`. An invalid set name is reported as `sets`, at the position of the name.
+- The path of a key of a set has the name of the set: `sets.partners.file`. An invalid set name is reported as `sets`, at the position of the name. The same holds for a custom metric: `metrics.custom.denials.max_series`, and `metrics.custom` for an invalid name.
 - A required key of a block that the file writes, such as `enrichment.geo.database`, has the position of the key of the block when it is missing.
 - Messages never repeat a configured value. They name keys, and the variable of a failed substitution. The one exception is an error in an expression, which can name an identifier or a type of the expression, such as `undefined field 'hots'`, but never a literal of it: a syntax error has only its position (see [`policy.rules[].when`](#policy-rules-when)).
 
@@ -321,6 +321,7 @@ secret_headers:
 tessera reads a secret header as any other: conditions and [upstream headers](#upstream-headers) read its value. Its value is kept out of what tessera writes:
 
 - a [decision field](#log-decision-fields) cannot read it, so a [`decision`](./logs.md#decision) event never holds it, and no other event does either (see [What is never logged](./logs.md#what-is-never-logged));
+- the expressions of a [custom metric](#metrics-custom) cannot read it either, so no label of a metric holds it;
 - [`tessera eval`](./cli.md#the-output) shows its value as `[REDACTED]`, and the value of an upstream header whose expression reads it too.
 
 Only the value of the header is secret: what tessera derives from it is not. With `user-agent` in `secret_headers`, the attributes of [`ua`](./expressions.md#ua), which tessera derives from that header, stay readable everywhere: a decision field can read them, so a `decision` event can hold them, and `tessera eval` shows them as they are.
@@ -369,7 +370,7 @@ tessera: enrichment.geo.database (line 3, column 15): the file is not a valid MM
 
 These checks are light: tessera checks the metadata of the database and decodes the records of its first networks, not every record. At least one of these records must have a key of the schema of the database, such as `country` or `location` for `geo` and `autonomous_system_number` for `asn`: a database of the other kind, such as an ASN file configured as `enrichment.geo`, is rejected, instead of answering that it has no address. A record that tessera cannot decode when a condition reads it makes the condition indeterminate, with the cause `database_error` (see [Indeterminate conditions](./expressions.md#indeterminate-conditions)).
 
-A database that no rule, [upstream header](#upstream-headers) or [decision field](#log-decision-fields) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)); it warns about `enrichment.user_agent` too when nothing reads `ua`. While it runs, `tessera serve` checks the file of each database every [`enrichment.geo.refresh`](#enrichment-geo-refresh) or [`enrichment.asn.refresh`](#enrichment-asn-refresh), and replaces the copy in use when the file has new valid content.
+A database that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)); it warns about `enrichment.user_agent` too when nothing reads `ua`. While it runs, `tessera serve` checks the file of each database every [`enrichment.geo.refresh`](#enrichment-geo-refresh) or [`enrichment.asn.refresh`](#enrichment-asn-refresh), and replaces the copy in use when the file has new valid content.
 
 | Key | Type | Default | Allowed |
 | --- | --- | --- | --- |
@@ -514,7 +515,7 @@ For the GeoJSON document of an area set, the error names the line and the column
 tessera: sets.stores.file (line 9, column 11): line 3, column 88 of the file: feature 3, polygon 1, ring 2: the ring is not closed: its last position differs from its first
 ```
 
-A set that no rule, [upstream header](#upstream-headers) or [decision field](#log-decision-fields) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)). While it runs, `tessera serve` checks the file of each set every [`sets.<name>.refresh`](#sets-name-refresh), and replaces the copy of the set when the file has new valid content. [Use sets](../guide/sets.md) shows how to declare, use and update sets.
+A set that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)). While it runs, `tessera serve` checks the file of each set every [`sets.<name>.refresh`](#sets-name-refresh), and replaces the copy of the set when the file has new valid content. [Use sets](../guide/sets.md) shows how to declare, use and update sets.
 
 | Key | Type | Default | Allowed |
 | --- | --- | --- | --- |
@@ -905,3 +906,115 @@ upstream:
 - Set Envoy to reject or drop the headers whose names have underscores, so that a client cannot send a header whose name differs from an upstream header only by underscores: see [Header names with underscores](./grpc-api.md#header-names-with-underscores).
 
 The [gRPC API reference](./grpc-api.md#authorization-service) describes how tessera sends the headers to Envoy, and [`tessera eval`](./cli.md#upstream-headers) shows them for a request.
+
+## `metrics`
+
+**Type:** mapping\
+**Default:** `{}`
+
+The metrics that the configuration defines, in addition to those of the [metrics reference](./metrics.md), which tessera always exports on the [admin listener](./admin-endpoints.md).
+
+| Key | Type | Default | Allowed |
+| --- | --- | --- | --- |
+| [`metrics.custom`](#metrics-custom) | mapping of mappings | `{}` | at most 8 metrics; names of lowercase letters, digits and underscores |
+| [`metrics.custom.<name>.description`](#metrics-custom-name-description) | string | `""` | at most 1024 bytes |
+| [`metrics.custom.<name>.when`](#metrics-custom-name-when) | expression | `"true"` | a condition of at most 8192 characters |
+| [`metrics.custom.<name>.labels`](#metrics-custom-name-labels) | mapping of expressions | required | 1 to 10 labels; names of lowercase letters, digits and underscores, not `job`, `instance`, `le` or `quantile` |
+| [`metrics.custom.<name>.max_series`](#metrics-custom-name-max-series) | integer | required | `1` to `100000`; at most `150000` for all the metrics together |
+
+### `metrics.custom`
+
+**Type:** mapping of mappings\
+**Default:** `{}`\
+**Allowed:** at most 8 metrics; names of lowercase letters, digits and underscores
+
+The custom metrics: counters of the decisions that you define, from the name of each metric to the metric. tessera exports each one on [`/metrics`](./admin-endpoints.md#metrics) as a counter named `tessera_x_<name>_total`, with one series for each combination of the values of its labels that it counts:
+
+```yaml [config.yaml]
+enrichment:
+  geo:
+    database: geo.mmdb
+metrics:
+  custom:
+    country_decisions:
+      description: Decisions by country and action.
+      labels:
+        country: geo.country.code
+        action: decision.action
+      max_series: 1000
+```
+
+An allowed request from Italy counts one in `tessera_x_country_decisions_total{action="allow",country="IT"}`. The examples of this documentation write the keys of a metric in the order `description`, `when`, `labels`, `max_series`.
+
+- A name starts with a lowercase letter, followed by lowercase letters, digits and underscores, and has at most 63 characters. No metric that tessera exports of its own starts with `tessera_x_`.
+- tessera evaluates the custom metrics for every decision, an allow or a denial, after the decision and with what it read: the same request, the same sets and databases, the records of the enrichments that a rule computed, and the outcome of the decision, which the [attributes of `decision`](./expressions.md#decision) read. A metric counts the decision when its [`when`](#metrics-custom-name-when) is true, in the series of the values of its [labels](#metrics-custom-name-labels). A metric never changes the decision, and tessera counts it in the background, after it answers Envoy: see [When tessera counts](./metrics.md#when-tessera-counts).
+- A series appears when tessera counts the first decision in it, not at startup, and never goes away: a metric has at most [`max_series`](#metrics-custom-name-max-series) series.
+- tessera compiles the expressions of every metric when it reads the configuration, as it compiles a condition (see [`policy.rules[].when`](#policy-rules-when)).
+- [`tessera eval`](./cli.md#custom-metrics) shows the series that each metric would count for a request, with the labels that failed and their causes, and [`tessera config validate`](./cli.md#tessera-config-validate) prints the largest number of series of each metric and of all of them.
+
+[Count decisions with custom metrics](../guide/custom-metrics.md) gives recipes and shows how to keep the series few, and [Custom metrics](./metrics.md#custom-metrics) in the metrics reference describes how tessera exports them.
+
+### `metrics.custom.<name>.description`
+
+**Type:** string\
+**Default:** `""`\
+**Allowed:** at most 1024 bytes
+
+The text of the `# HELP` line of the metric on `/metrics`. Without it, the text is `Decisions counted by metrics.custom.<name>.`, with the name of the metric.
+
+### `metrics.custom.<name>.when`
+
+**Type:** expression\
+**Default:** `"true"`\
+**Allowed:** a condition of at most 8192 characters
+
+The condition that selects the decisions that the metric counts: an expression whose result is a bool, as the condition of a rule (see [`policy.rules[].when`](#policy-rules-when)). A metric without `when` counts every decision.
+
+```yaml [config.yaml]
+metrics:
+  custom:
+    denials:
+      description: Denials by rule.
+      when: decision.action == "deny"
+      labels:
+        rule: decision.rule
+      max_series: 100
+```
+
+- The condition can read the [attributes of `decision`](./expressions.md#decision), and cannot read what a decision field cannot read: see [Custom metrics](./expressions.md#custom-metrics). An error in it names `metrics.custom.<name>.when`, at its position in the expression.
+- A condition that cannot be evaluated, for one of the reasons of [Indeterminate conditions](./expressions.md#indeterminate-conditions), leaves the decision out of the metric, and tessera counts the failure in [`tessera_custom_metric_errors_total`](./metrics.md#tessera-custom-metric-errors-total), with `expression="when"`.
+
+### `metrics.custom.<name>.labels`
+
+**Type:** mapping of expressions\
+**Default:** required\
+**Allowed:** 1 to 10 labels; names of lowercase letters, digits and underscores, not `job`, `instance`, `le` or `quantile`
+
+The labels of the metric, from the name of each label to an expression whose result is a string, its value. A decision that the metric counts is counted in the series of the values of its labels.
+
+- A name starts with a lowercase letter, followed by lowercase letters, digits and underscores, and has at most 63 characters. `job`, `instance`, `le` and `quantile` are not allowed: Prometheus gives them a meaning of its own.
+- tessera compiles each expression when it reads the configuration, as it compiles a condition: its result is a string, such as `string(asn.number)` for a number. An error in it names `metrics.custom.<name>.labels`, at its position in the expression. An expression can read the [attributes of `decision`](./expressions.md#decision), and cannot read what a decision field cannot read: the query, a [secret header](#secret-headers), and the map of the headers otherwise than by a literal name (see [Custom metrics](./expressions.md#custom-metrics)).
+- A label whose expression gives an empty string, fails, or gives a string that is not valid UTF-8 has the value `-`, and the decision is counted all the same. tessera counts the failures and the strings that are not valid UTF-8 in [`tessera_custom_metric_errors_total`](./metrics.md#tessera-custom-metric-errors-total), with `expression="labels.<label>"`, but not an empty string. An expression that gives `-` gives the same value as a label without one.
+- A value longer than 128 bytes is cut at a character boundary.
+
+The series of a metric are at most the product of the numbers of distinct values of its labels. A label whose values clients choose, such as `request.host`, has as many values as clients send, and only [`max_series`](#metrics-custom-name-max-series) bounds its series. `tessera config validate` and `tessera serve` warn about a label whose value can be such an attribute, with `the label reads <attribute>, whose values clients choose: only max_series bounds its series`, at the position of its expression. The attributes whose values clients choose, by what they send or by the address they send it from, are `request.host`, `request.path`, `request.method`, `request.id`, the headers, which the warning names `request.headers`, `client.ip`, `asn.number`, `asn.organization`, `geo.city`, `geo.postal_code`, `geo.subdivisions`, `geo.location`, and the versions of `ua.browser` and `ua.os`: `version`, `major` and `minor`. tessera recognizes as bounded:
+
+- a string literal;
+- an attribute whose values come from a list that tessera, a database or the configuration fixes: `geo.country.code`, `geo.country.name`, `geo.continent.code`, `geo.continent.name`, `geo.timezone`, `request.scheme`, `ua.device`, `ua.bot.name`, `ua.browser.name`, `ua.os.name`, `decision.action`, `decision.rule` and `decision.reason`;
+- an attribute in the branch of `? :` in which the condition holds it to a list of values: `contains` on a set of type `string` or `asn`, `in` on a list of literals and `==` on a literal hold it when they are true, and `!=` on a literal when it is false; `!` swaps true and false; `&&` holds an attribute when it is true if one of its sides does, and when it is false if both do; `||` holds an attribute when it is false if one of its sides does, and when it is true if both do. `sets.served_hosts.contains(request.host) ? request.host : "other"` gives the hosts of the set and `other`, and so do `!sets.served_hosts.contains(request.host) ? "other" : request.host` and `sets.served_hosts.contains(request.host) || sets.shop_hosts.contains(request.host) ? request.host : "other"`, with the hosts of both sets; `request.host != "www.example.com" ? "other" : request.host` gives two values. `contains` on a set of type `cidr` or `area` holds nothing: a network or an area holds countless addresses or locations, so `sets.office.contains(client.ip) ? string(client.ip) : "outside"` warns;
+- `string()` of a bool, such as `string(ua.is_bot)`, or of a bounded value;
+- `c ? a : b` and `a + b`, when `a` and `b` are bounded, whatever `c` reads.
+
+tessera warns when the value can be an attribute whose values clients choose, directly or through `? :`, `+` or `string()`, as `request.host`, `string(client.ip)` and `geo.found ? geo.city : "unknown"` can. It does not warn about a value that it does not recognize, such as one that reads an attribute only in a condition, as `request.path.startsWith("/api/") ? "api" : "site"` does.
+
+::: danger The labels are published
+`/metrics` has no authentication: anyone who reaches the admin listener reads the values of the labels. A label on `client.ip` or on a header publishes the addresses of the clients or what they send.
+:::
+
+### `metrics.custom.<name>.max_series`
+
+**Type:** integer\
+**Default:** required\
+**Allowed:** `1` to `100000`; at most `150000` for all the metrics together
+
+The largest number of series of the metric, its distinct combinations of the values of its labels. When the metric has `max_series` series, a decision with a new combination is not counted in it, and tessera counts it in [`tessera_custom_metric_overflow_total`](./metrics.md#tessera-custom-metric-overflow-total) and reports it in [`custom_metric_overflow`](./logs.md#custom-metric-overflow); the existing series go on counting. The `max_series` of all the metrics add up to at most `150000`, or the configuration is invalid. [`tessera config validate`](./cli.md#tessera-config-validate) prints the `max_series` of each metric and their sum, the largest number of series that the custom metrics add to `/metrics`.

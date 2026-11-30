@@ -89,8 +89,9 @@ const (
 // its items are checked in, and the smallest valid block of each mapping of
 // names, named referenceName.
 var referenceItems = map[string]string{
-	"policy.rules": "{name: reference-rule, action: deny}",
-	"sets":         "{type: string, file: reference.txt}",
+	"policy.rules":   "{name: reference-rule, action: deny}",
+	"sets":           "{type: string, file: reference.txt}",
+	"metrics.custom": "{labels: {action: decision.action}, max_series: 1}",
 }
 
 // referenceName is the name of the block of a mapping of names that its keys
@@ -826,7 +827,7 @@ func referenceVariant(t *testing.T, base []byte, path string, value *yaml.Node) 
 			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: segment}, value)
 		case k >= 0:
 			node = node.Content[k+1]
-		case value == nil && segments[i+1] != "<name>":
+		case value == nil && !slices.Contains(segments[i+1:], "<name>"):
 			return mustMarshal(t, &doc) // nothing to remove
 		default:
 			child := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}

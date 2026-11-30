@@ -44,7 +44,7 @@ func TestEnrichment(t *testing.T) {
 	}
 	// The database that no rule reads is a warning, at the key of its
 	// block.
-	wantWarnings := []Warning{{Path: "enrichment.asn", Line: 6, Column: 3, Problem: "the database is not used by any rule, upstream header or decision field"}}
+	wantWarnings := []Warning{{Path: "enrichment.asn", Line: 6, Column: 3, Problem: "the database is not used by any rule, upstream header, decision field or custom metric"}}
 	if got := c.Warnings(); !reflect.DeepEqual(got, wantWarnings) {
 		t.Errorf("warnings %+v", got)
 	}
@@ -86,8 +86,8 @@ policy:
 		got = append(got, w.String())
 	}
 	if want := []string{
-		"sets.unused (line 2, column 3): the set is not used by any rule, upstream header or decision field",
-		"enrichment.geo (line 4, column 3): the database is not used by any rule, upstream header or decision field",
+		"sets.unused (line 2, column 3): the set is not used by any rule, upstream header, decision field or custom metric",
+		"enrichment.geo (line 4, column 3): the database is not used by any rule, upstream header, decision field or custom metric",
 	}; !slices.Equal(got, want) {
 		t.Errorf("warnings %q", got)
 	}
@@ -223,8 +223,8 @@ policy:
 		got = append(got, w.String())
 	}
 	if want := []string{
-		"sets.unused (line 2, column 3): the set is not used by any rule, upstream header or decision field",
-		"enrichment.user_agent (line 5, column 3): the enrichment is not used by any rule, upstream header or decision field",
+		"sets.unused (line 2, column 3): the set is not used by any rule, upstream header, decision field or custom metric",
+		"enrichment.user_agent (line 5, column 3): the enrichment is not used by any rule, upstream header, decision field or custom metric",
 	}; !slices.Equal(got, want) {
 		t.Errorf("warnings %q", got)
 	}

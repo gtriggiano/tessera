@@ -16,7 +16,8 @@ import (
 )
 
 // Input is the activation of one request: it answers the variables request,
-// client, sets, geo, asn and ua. It builds the CEL value of an attribute when
+// client, sets, geo, asn and ua, and decision once SetDecision gives it the
+// outcome of the decision. It builds the CEL value of an attribute when
 // a condition first reads it, and keeps it for the other conditions evaluated
 // with it, so one Input serves every rule of one decision, and every
 // expression evaluated after it: geo and asn look the client address up
@@ -35,6 +36,8 @@ type Input struct {
 	// expression reads it, then its value or the error of its analysis.
 	userAgent analyzer
 	ua        ref.Val
+	// decision is what decision reads: nil until SetDecision gives it.
+	decision *decisionVal
 	// lib is the library of the conditions evaluated with the Input, which
 	// reports a panic recovered in a lookup.
 	lib *library
@@ -72,6 +75,35 @@ func NewInput(r *request.Request, snap *sets.Snapshot, dbs *enrichment.Snapshot,
 // recovered meanwhile is reported with it.
 func (in *Input) SetRule(name string) { in.rule = name }
 
+// Decision is the outcome of a decision, which the attributes of decision
+// read: decision.action, decision.enforced, decision.rule and
+// decision.reason. Only the expressions of a custom metric read them.
+type Decision struct {
+	// Action is allow or deny.
+	Action string
+	// Enforced is false when the policy, in audit mode, let a denial
+	// through.
+	Enforced bool
+	// Rule is the rule that decided, or default.
+	Rule string
+	// Reason is rule, default or error.
+	Reason string
+}
+
+// errNoDecision is the error of a read of decision before SetDecision: an
+// ordinary evaluation error, which no valid configuration reaches, since only
+// the expressions of a custom metric read decision.
+var errNoDecision = errors.New("decision is not available")
+
+// SetDecision gives in the outcome of its decision, which the attributes of
+// decision read from then on.
+func (in *Input) SetDecision(d Decision) {
+	if in.decision == nil {
+		in.decision = &decisionVal{object: object{decisionType}, in: in}
+	}
+	in.decision.d = d
+}
+
 // ResolveName implements interpreter.Activation.
 func (in *Input) ResolveName(name string) (any, bool) {
 	switch name {
@@ -96,6 +128,11 @@ func (in *Input) ResolveName(name string) (any, bool) {
 			in.ua = in.analyzeUserAgent()
 		}
 		return in.ua, true
+	case "decision":
+		if in.decision == nil {
+			return types.WrapErr(errNoDecision), true
+		}
+		return in.decision, true
 	}
 	return nil, false
 }
@@ -517,6 +554,28 @@ func (b *botVal) Value() any { return b }
 var botFields = map[string]field{
 	"name":        stringField(func(b *botVal) string { return b.b.Name }),
 	"description": stringField(func(b *botVal) string { return b.b.Description }),
+}
+
+// decisionVal is the value of the variable decision: the outcome of the
+// decision.
+type decisionVal struct {
+	object
+	in *Input
+	d  Decision
+}
+
+func (d *decisionVal) Equal(other ref.Val) ref.Val { return types.Bool(d == other) }
+func (d *decisionVal) Value() any                  { return d }
+
+var decisionFields = map[string]field{
+	"action": stringField(func(d *decisionVal) string { return d.d.Action }),
+	"enforced": {
+		typ:   types.BoolType,
+		isSet: always,
+		get:   func(obj any) (any, error) { return types.Bool(obj.(*decisionVal).d.Enforced), nil },
+	},
+	"rule":   stringField(func(d *decisionVal) string { return d.d.Rule }),
+	"reason": stringField(func(d *decisionVal) string { return d.d.Reason }),
 }
 
 // requestVal is the value of the variable request.

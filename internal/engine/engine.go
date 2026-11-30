@@ -11,7 +11,9 @@
 // A decision that lets the request through computes the upstream headers of
 // the policy, after the rules and with what they read; a failure removes a
 // header and never changes the decision. The decision fields are computed
-// on demand, for a decision event, with what the rules read too.
+// on demand, for a decision event, with what the rules read too, and so are
+// the custom metrics, whose expressions read the outcome of the decision as
+// well, and never change it.
 package engine
 
 import (
@@ -105,7 +107,82 @@ type Policy struct {
 	// case, in addition to expr.AlwaysSecretHeaders: a decision field cannot
 	// read them.
 	SecretHeaders []string
+	// Metrics are the custom metrics, the counters of decisions of
+	// metrics.custom.
+	Metrics []Metric
 }
+
+// Metric is a custom metric of a Policy: a counter of the decisions that
+// When selects, by the values of its labels.
+type Metric struct {
+	// Name is the name of the metric in metrics.custom.
+	Name string
+	// When is the condition that selects the decisions to count; "true"
+	// selects every decision.
+	When string
+	// Labels are the labels, each with the expression of its value.
+	Labels []NamedExpression
+}
+
+// MaxMetricLabelBytes is the longest value of a label of a custom metric: a
+// longer value is cut at a character boundary.
+const MaxMetricLabelBytes = 128
+
+// NoLabelValue is the value of a label of a custom metric whose expression
+// fails, gives an empty string or gives a string that is not valid UTF-8.
+const NoLabelValue = "-"
+
+// MetricInfo describes a custom metric that an Engine evaluates.
+type MetricInfo struct {
+	// Name is the name of the metric in metrics.custom.
+	Name string
+	// Labels are the names of its labels, sorted: the order of
+	// MetricOutcome.Values.
+	Labels []string
+	// When: the metric has a condition, which can be false or fail: its
+	// when is not the literal true.
+	When bool
+}
+
+// MetricOutcome is the evaluation of a custom metric for a decision.
+type MetricOutcome struct {
+	// When is the outcome of the condition of the metric: ResultTrue, also
+	// for a metric without one, ResultFalse or ResultIndeterminate. It is
+	// empty for a decision of no Engine.
+	When Result
+	// Cause, with ResultIndeterminate, is why the condition could not be
+	// evaluated.
+	Cause expr.Cause
+	// Values, with ResultTrue, are the values of the labels, in the order of
+	// MetricInfo.Labels: the result of each expression, cut at
+	// MaxMetricLabelBytes, or NoLabelValue.
+	Values []string
+	// Errors are the expressions that failed, in order: the condition, with
+	// ResultIndeterminate, or the labels whose expression failed or gave a
+	// string that is not valid UTF-8, with ResultTrue.
+	Errors []MetricError
+}
+
+// Counted reports whether the decision counts in the metric: its condition
+// is true.
+func (o MetricOutcome) Counted() bool { return o.When == ResultTrue }
+
+// MetricError is an expression of a custom metric that failed for a
+// decision.
+type MetricError struct {
+	// Expression is when, or labels.<label> for the label <label>.
+	Expression string
+	// Cause is why: one of expr.Causes, CauseExpression for a string that is
+	// not valid UTF-8.
+	Cause expr.Cause
+}
+
+// The name of the condition of a custom metric in a MetricError, and the
+// prefix of the name of a label.
+const (
+	MetricWhen         = "when"
+	MetricLabelsPrefix = "labels."
+)
 
 // MaxUpstreamHeaderBytes is the longest value of an upstream header: a
 // longer value removes the header.
@@ -199,7 +276,7 @@ type Decision struct {
 	Duration time.Duration
 
 	// input is the activation of the decision, which the decision fields
-	// read; nil for a decision of no Engine.
+	// and the custom metrics read; nil for a decision of no Engine.
 	input *expr.Input
 }
 
@@ -219,8 +296,8 @@ type stringEvaluator interface {
 	Eval(*expr.Input) (string, error)
 }
 
-// named is a compiled upstream header or decision field. secrets: its value
-// can hold the value of a secret header.
+// named is a compiled upstream header, decision field or label of a custom
+// metric. secrets: its value can hold the value of a secret header.
 type named struct {
 	name    string
 	value   stringEvaluator
@@ -250,6 +327,19 @@ type Engine struct {
 	// the decision fields, by name, both sorted.
 	headers []named
 	fields  []named
+	// metrics are the custom metrics, by name, sorted.
+	metrics []metric
+	info    []MetricInfo
+}
+
+// metric is a compiled custom metric.
+type metric struct {
+	// when is the condition, nil when it is the literal true.
+	when evaluator
+	// labels are the labels, by name, sorted, and expressions their names in
+	// a MetricError: labels.<label>.
+	labels      []named
+	expressions []string
 }
 
 // New compiles p. An action other than allow or deny, or an expression that
@@ -302,6 +392,36 @@ func New(p Policy, o Options) (*Engine, error) {
 	byName := func(a, b named) int { return strings.Compare(a.name, b.name) }
 	slices.SortFunc(e.headers, byName)
 	slices.SortFunc(e.fields, byName)
+	metrics := slices.SortedFunc(slices.Values(p.Metrics), func(a, b Metric) int { return strings.Compare(a.Name, b.Name) })
+	for i, m := range metrics {
+		if i > 0 && m.Name == metrics[i-1].Name {
+			return nil, fmt.Errorf("policy: metric %d: the name is repeated", i)
+		}
+		compiled, info := metric{}, MetricInfo{Name: m.Name}
+		when, err := env.CompileMetricCondition(m.When)
+		if err != nil {
+			return nil, fmt.Errorf("policy: metric %d: when: %w", i, err)
+		}
+		if !when.Always() {
+			compiled.when, info.When = when, true
+		}
+		for j, l := range m.Labels {
+			value, err := env.CompileMetricLabel(l.Expression)
+			if err != nil {
+				return nil, fmt.Errorf("policy: metric %d: label %d: %w", i, j, err)
+			}
+			compiled.labels = append(compiled.labels, named{name: l.Name, value: value})
+		}
+		slices.SortFunc(compiled.labels, byName)
+		for j, l := range compiled.labels {
+			if j > 0 && l.name == compiled.labels[j-1].name {
+				return nil, fmt.Errorf("policy: metric %d: a label name is repeated", i)
+			}
+			info.Labels = append(info.Labels, l.name)
+			compiled.expressions = append(compiled.expressions, MetricLabelsPrefix+l.name)
+		}
+		e.metrics, e.info = append(e.metrics, compiled), append(e.info, info)
+	}
 	return e, nil
 }
 
@@ -399,9 +519,118 @@ func (e *Engine) DecisionFields(d Decision) []Field {
 	return out
 }
 
-// evalString evaluates the expression of n, an upstream header or a decision
-// field, outside the condition of any rule: a panic is reported without a
-// rule. The cause is empty when the expression could be evaluated.
+// Metrics describes the custom metrics of the policy, in the order of their
+// names; nil without metrics. The slice is shared: do not modify it.
+func (e *Engine) Metrics() []MetricInfo { return e.info }
+
+// EvalMetric evaluates the custom metric i of Metrics for d, a decision of
+// this Engine, with what the decision read: the same snapshots of the sets
+// and the databases, the records of geo, asn and ua already computed, and
+// the outcome of d for the attributes of decision. It evaluates the
+// condition, then, when it is true, every label, in the order of their
+// names. A failure, a panic included, which is reported to Options.OnPanic
+// without a rule, never stops the evaluation. Values reuses the array of
+// values when it has room: the caller keeps the outcome, or the array, not
+// both. A decision of no Engine gives the zero MetricOutcome.
+//
+// EvalMetric and EvalMetrics use the activation of d, which is not safe for
+// concurrent use, and which they change: call them on the goroutine of the
+// decision, as tessera eval does, or hand d over to one other goroutine, at a
+// time, once the goroutine of the decision has done with it, decision fields
+// included.
+func (e *Engine) EvalMetric(d *Decision, i int, values []string) MetricOutcome {
+	in := d.input
+	if in == nil {
+		return MetricOutcome{}
+	}
+	in.SetDecision(expr.Decision{Action: string(d.Action), Enforced: d.Enforced, Rule: d.Rule, Reason: string(d.Reason)})
+	m := &e.metrics[i]
+	if m.when != nil {
+		matched, cause := e.evalCondition(m.when, in)
+		switch {
+		case cause != "":
+			return MetricOutcome{When: ResultIndeterminate, Cause: cause, Errors: []MetricError{{Expression: MetricWhen, Cause: cause}}}
+		case !matched:
+			return MetricOutcome{When: ResultFalse}
+		}
+	}
+	out := MetricOutcome{When: ResultTrue, Values: values[:0]}
+	for j := range m.labels {
+		value, cause := e.evalString(&m.labels[j], in)
+		value, cause = labelValue(value, cause)
+		out.Values = append(out.Values, value)
+		if cause != "" {
+			out.Errors = append(out.Errors, MetricError{Expression: m.expressions[j], Cause: cause})
+		}
+	}
+	return out
+}
+
+// EvalMetrics evaluates every custom metric of the policy for d, as
+// EvalMetric does, in the order of Metrics; nil without metrics, or for a
+// decision of no Engine.
+func (e *Engine) EvalMetrics(d *Decision) []MetricOutcome {
+	if len(e.metrics) == 0 || d.input == nil {
+		return nil
+	}
+	out := make([]MetricOutcome, len(e.metrics))
+	for i := range e.metrics {
+		out[i] = e.EvalMetric(d, i, nil)
+	}
+	return out
+}
+
+// labelValue returns the value of a label whose expression gave value, or
+// failed with cause, and the cause of its failure: NoLabelValue for a failure
+// and for an empty string, which is no failure, and for a string that is not
+// valid UTF-8, with CauseExpression; a longer value than MaxMetricLabelBytes
+// is cut at a character boundary.
+func labelValue(value string, cause expr.Cause) (string, expr.Cause) {
+	switch {
+	case cause != "":
+		return NoLabelValue, cause
+	case value == "":
+		return NoLabelValue, ""
+	case !utf8.ValidString(value):
+		return NoLabelValue, expr.CauseExpression
+	case len(value) > MaxMetricLabelBytes:
+		n := MaxMetricLabelBytes
+		for n > 0 && !utf8.RuneStart(value[n]) {
+			n--
+		}
+		return value[:n], ""
+	}
+	return value, ""
+}
+
+// evalCondition evaluates c, the condition of a custom metric, outside the
+// condition of any rule: a panic is reported without a rule. The cause is
+// empty when the condition could be evaluated.
+func (e *Engine) evalCondition(c evaluator, in *expr.Input) (matched bool, cause expr.Cause) {
+	in.SetRule("")
+	defer func() {
+		if r := recover(); r != nil {
+			if e.onPanic != nil {
+				e.onPanic(&expr.Panic{Value: r, Stack: debug.Stack()})
+			}
+			matched, cause = false, expr.CausePanic
+		}
+	}()
+	ok, err := c.Eval(in)
+	if err != nil {
+		var ee *expr.EvalError
+		if errors.As(err, &ee) {
+			return false, ee.Cause
+		}
+		return false, expr.CauseExpression
+	}
+	return ok, ""
+}
+
+// evalString evaluates the expression of n, an upstream header, a decision
+// field or a label of a custom metric, outside the condition of any rule: a
+// panic is reported without a rule. The cause is empty when the expression
+// could be evaluated.
 func (e *Engine) evalString(n *named, in *expr.Input) (value string, cause expr.Cause) {
 	in.SetRule("")
 	defer func() {

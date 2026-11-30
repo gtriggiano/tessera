@@ -30,6 +30,7 @@ type Config struct {
 	Sets          map[string]Set `yaml:"sets"`
 	Policy        Policy         `yaml:"policy"`
 	Upstream      Upstream       `yaml:"upstream"`
+	Metrics       Metrics        `yaml:"metrics"`
 
 	// nodes maps the path of each key read from the file to its position.
 	nodes map[string]location
@@ -228,6 +229,52 @@ type Upstream struct {
 	Headers map[string]Expression `yaml:"headers"`
 }
 
+// Metrics holds the metrics that the configuration defines.
+type Metrics struct {
+	// Custom maps the name of each custom metric to the metric.
+	Custom map[string]CustomMetric `yaml:"custom"`
+}
+
+// CustomMetric is a counter of the decisions that When selects, by the values
+// of its labels, exported as tessera_x_<name>_total.
+//
+// The order of the fields is the order of the keys in every example of a
+// custom metric, in config print and in the JSON Schema.
+type CustomMetric struct {
+	// Description is the HELP text of the metric; see Help.
+	Description string     `yaml:"description"`
+	When        Expression `yaml:"when"`
+	// Labels maps the name of each label to the expression of its value.
+	Labels    map[string]Expression `yaml:"labels"`
+	MaxSeries int                   `yaml:"max_series"`
+}
+
+func (m *CustomMetric) setDefaults() {
+	m.When = AlwaysTrue
+}
+
+// Help returns the HELP text of the custom metric name: its description, or
+// a text that names it when it has none.
+func (m CustomMetric) Help(name string) string {
+	if m.Description != "" {
+		return m.Description
+	}
+	return "Decisions counted by metrics.custom." + name + "."
+}
+
+// CustomMetricName returns the name that the custom metric name is exported
+// with: tessera_x_<name>_total.
+func CustomMetricName(name string) string {
+	return CustomMetricPrefix + name + CustomMetricSuffix
+}
+
+// The prefix and the suffix of the exported name of a custom metric. No
+// metric of tessera's own starts with the prefix.
+const (
+	CustomMetricPrefix = "tessera_x_"
+	CustomMetricSuffix = "_total"
+)
+
 // Rule is one rule of the policy. Once the configuration is valid, the
 // Response of a deny rule is the response it sends: its own keys, and the
 // others from policy.deny_response. An allow rule has none.
@@ -391,6 +438,18 @@ const (
 	MaxRules            = 1000
 )
 
+// The limits of metrics.custom.
+const (
+	MaxCustomMetrics          = 8
+	MaxCustomMetricNameLength = 63
+	MaxCustomMetricLabels     = 10
+	MaxLabelNameLength        = 63
+	MaxSeriesPerMetric        = 100_000
+	// MaxCustomMetricSeries bounds the sum of max_series over every
+	// custom metric.
+	MaxCustomMetricSeries = 150_000
+)
+
 // MaxConnectionsLimit is the largest value of server.max_connections.
 const MaxConnectionsLimit = 65536
 
@@ -417,6 +476,7 @@ func defaults() *Config {
 			Rules:        []Rule{},
 		},
 		Upstream: Upstream{Headers: map[string]Expression{}},
+		Metrics:  Metrics{Custom: map[string]CustomMetric{}},
 		nodes:    map[string]location{},
 		tainted:  map[string]bool{},
 		keys:     map[string][]mapKey{},

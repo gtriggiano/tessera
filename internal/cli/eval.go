@@ -35,8 +35,9 @@ func evalCommand(lookup config.LookupEnv) *cobra.Command {
 		Short: "Show how the policy decides a request",
 		Long: "Decide a request described by the flags with the policy of the configuration\n" +
 			"file, and show the attributes that the rules read, the outcome of each rule up\n" +
-			"to the one that decides, the decision, and the upstream headers of a request\n" +
-			"that Envoy sends on. The request goes through the same normalization as a\n" +
+			"to the one that decides, the decision, the upstream headers of a request\n" +
+			"that Envoy sends on, and the series that each custom metric counts the\n" +
+			"decision in. The request goes through the same normalization as a\n" +
 			"request from Envoy; --ip sets client.ip, which is missing without it, and\n" +
 			"ua reads the user-agent header of --header. The sets are loaded as serve\n" +
 			"loads them, their files included, except those that --set replaces, and so\n" +
@@ -76,7 +77,9 @@ func evalCommand(lookup config.LookupEnv) *cobra.Command {
 				return runtimeError{errors.New("cannot compile the policy")}
 			}
 			secretHeaders := append(slices.Clone(expr.AlwaysSecretHeaders), cfg.SecretHeaderNames()...)
-			out := explain(cfg.Policy, r, e.Explain(r), secretHeaders, e.HeaderReadsSecrets)
+			x := e.Explain(r)
+			out := explain(cfg.Policy, r, x, secretHeaders, e.HeaderReadsSecrets)
+			out.Metrics = customMetrics(e.Metrics(), e.EvalMetrics(&x.Decision))
 			var data []byte
 			if f.output == "json" {
 				if data, err = json.Marshal(out); err != nil {
@@ -202,7 +205,93 @@ type evalOutput struct {
 	// Upstream, for a request that Envoy sends on and a policy with
 	// upstream headers, holds them.
 	Upstream *evalUpstream `json:"upstream,omitempty"`
+	// Metrics, for a configuration with custom metrics, holds what each one
+	// counts, in the order of their names.
+	Metrics []evalMetric `json:"metrics,omitempty"`
 }
+
+// evalMetric is what a custom metric counts for the decision: the series of
+// the values of its labels, or nothing, because its condition is false or
+// indeterminate.
+type evalMetric struct {
+	// Name is the exported name of the metric.
+	Name    string `json:"name"`
+	Counted bool   `json:"counted"`
+	// Labels, when it counts, are the values of the labels, by name.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Errors, when it counts, are the causes of the labels whose
+	// expression failed or gave a string that is not valid UTF-8, by name.
+	Errors map[string]string `json:"errors,omitempty"`
+	// When, when it does not count, is the outcome of its condition: false
+	// or indeterminate, with Cause.
+	When  string `json:"when,omitempty"`
+	Cause string `json:"cause,omitempty"`
+	// names are the names of the labels, sorted, and failed those of the
+	// labels of Errors, in the same order, for the text.
+	names, failed []string
+}
+
+// customMetrics returns what each metric of info counts, with the outcomes
+// of the evaluation of the decision, in the same order.
+func customMetrics(info []engine.MetricInfo, outcomes []engine.MetricOutcome) []evalMetric {
+	var out []evalMetric
+	for i, m := range info {
+		o := outcomes[i]
+		shown := evalMetric{Name: config.CustomMetricName(m.Name), Counted: o.Counted()}
+		if !shown.Counted {
+			shown.When, shown.Cause = string(o.When), string(o.Cause)
+			out = append(out, shown)
+			continue
+		}
+		shown.Labels, shown.names = map[string]string{}, m.Labels
+		for j, name := range m.Labels {
+			shown.Labels[name] = o.Values[j]
+		}
+		// The errors of the labels are in the order of their names.
+		for _, e := range o.Errors {
+			name, ok := strings.CutPrefix(e.Expression, engine.MetricLabelsPrefix)
+			if !ok {
+				continue
+			}
+			if shown.Errors == nil {
+				shown.Errors = map[string]string{}
+			}
+			shown.Errors[name] = string(e.Cause)
+			shown.failed = append(shown.failed, name)
+		}
+		out = append(out, shown)
+	}
+	return out
+}
+
+// series writes the series of m in the exposition format of Prometheus: the
+// name, then the labels in the order of their names, with their values
+// escaped; then, when some labels failed, two spaces and failed: with each
+// of them and its cause, as country (client_ip_missing).
+func (m evalMetric) series() string {
+	var b strings.Builder
+	b.WriteString(m.Name + "{")
+	for i, name := range m.names {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(name + `="` + labelEscaper.Replace(m.Labels[name]) + `"`)
+	}
+	b.WriteString("}")
+	for i, name := range m.failed {
+		if i == 0 {
+			b.WriteString("  failed: ")
+		} else {
+			b.WriteString(", ")
+		}
+		b.WriteString(name + " (" + m.Errors[name] + ")")
+	}
+	return b.String()
+}
+
+// labelEscaper escapes the value of a label as the exposition format of
+// Prometheus does: a backslash, a double quote and a line feed.
+var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 
 // evalUpstream holds the upstream headers: those set, by name, and the names
 // of those removed.
@@ -531,7 +620,8 @@ func literal(fields ...string) string {
 }
 
 // text renders the result as three blocks: the attributes, the rules and the
-// decision, and a fourth for the upstream headers, when there are some.
+// decision, a fourth for the upstream headers, when there are some, and a
+// last one for the custom metrics, when there are some.
 func (o evalOutput) text() []byte {
 	var b strings.Builder
 	width := 0
@@ -603,6 +693,19 @@ func (o evalOutput) text() []byte {
 				value = strconv.Quote(h.value)
 			}
 			fmt.Fprintf(&b, "%-*s  %s\n", width, h.name, value)
+		}
+	}
+	if len(o.Metrics) > 0 {
+		b.WriteString("\n")
+	}
+	for _, m := range o.Metrics {
+		switch {
+		case m.Counted:
+			b.WriteString(m.series() + "\n")
+		case m.Cause != "":
+			fmt.Fprintf(&b, "%s  not counted (when is %s: %s)\n", m.Name, m.When, m.Cause)
+		default:
+			fmt.Fprintf(&b, "%s  not counted (when is %s)\n", m.Name, m.When)
 		}
 	}
 	return []byte(b.String())

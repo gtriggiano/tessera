@@ -1,18 +1,20 @@
 ---
-description: "The expression language of the rule conditions, the upstream headers and the decision fields: attributes and their types, functions, sets, enrichments, operators, indeterminate conditions, errors and limits."
+description: "The expression language of the rule conditions, the upstream headers, the decision fields and the custom metrics: attributes and their types, functions, sets, enrichments, operators, indeterminate conditions, errors and limits."
 ---
 
 # Expression language reference
 
-**tessera** reads three kinds of expressions of the [Common Expression Language](https://cel.dev/) (CEL): the condition of each rule, [`policy.rules[].when`](./configuration.md#policy-rules-when), the value of each upstream header, [`upstream.headers`](./configuration.md#upstream-headers), and the value of each decision field, [`log.decision_fields`](./configuration.md#log-decision-fields). This page lists the attributes that an expression reads, the functions and operators it can use, the sets it can look values up in, the enrichments that describe the client address and the client software, what happens when it cannot be evaluated, and its limits. [Write policy rules](../guide/policy-rules.md) shows how to combine conditions into a policy.
+**tessera** reads four kinds of expressions of the [Common Expression Language](https://cel.dev/) (CEL): the condition of each rule, [`policy.rules[].when`](./configuration.md#policy-rules-when), the value of each upstream header, [`upstream.headers`](./configuration.md#upstream-headers), the value of each decision field, [`log.decision_fields`](./configuration.md#log-decision-fields), and the condition and the labels of each custom metric, [`metrics.custom`](./configuration.md#metrics-custom). This page lists the attributes that an expression reads, the functions and operators it can use, the sets it can look values up in, the enrichments that describe the client address and the client software, what happens when it cannot be evaluated, and its limits. [Write policy rules](../guide/policy-rules.md) shows how to combine conditions into a policy.
 
 | Expression | Result | Evaluated | When it fails |
 | --- | --- | --- | --- |
 | [A condition](#conditions) | `bool` | For each rule, in order, until one decides. | The condition is [indeterminate](#indeterminate-conditions). |
 | [An upstream header](#upstream-headers) | `string` | After the decision, for a request that Envoy sends on. | The header is removed. |
 | [A decision field](#decision-fields) | `string` | After the decision, for a `decision` event that tessera writes. | The field is empty. |
+| [The condition of a custom metric](#custom-metrics) | `bool` | After the decision, for every decision. | The metric does not count the decision. |
+| [A label of a custom metric](#custom-metrics) | `string` | After the decision, for every decision that the metric counts. | The value of the label is `-`. |
 
-The three read the same attributes, except what a [decision field](#decision-fields) cannot read, with the same functions, limits and errors, and all the expressions of one decision read the same request, the same copies of the sets and of the databases, and the same records of the enrichments: those of the client address and of the user-agent header.
+They read the same attributes, except what a [decision field](#decision-fields) and a [custom metric](#custom-metrics) cannot read, and [`decision`](#decision), which only a custom metric reads, with the same functions, limits and errors, and all the expressions of one decision read the same request, the same copies of the sets and of the databases, and the same records of the enrichments: those of the client address and of the user-agent header.
 
 ## Conditions
 
@@ -49,6 +51,40 @@ A decision field is written to the logs, so it cannot read what tessera never lo
 
 A header named by a literal reads as in a condition: `request.headers["user-agent"]`, `request.headers.accept`, `"x-tag" in request.headers` and `has(request.headers.accept)`.
 
+## Custom metrics
+
+A custom metric of [`metrics.custom`](./configuration.md#metrics-custom) has two kinds of expressions: its condition, [`when`](./configuration.md#metrics-custom-name-when), whose result is a bool, and the value of each of its [labels](./configuration.md#metrics-custom-name-labels), whose result is a string, as for an upstream header. tessera evaluates them after the decision, for every decision, an allow or a denial: first the condition, then, when it is true, the labels, in the order of their names.
+
+```text
+decision.action == "deny" && !ua.is_bot
+```
+
+- A condition that fails, for one of the reasons of [Indeterminate conditions](#indeterminate-conditions), is indeterminate: the metric does not count the decision.
+- A label whose expression fails has the value `-`, and so has a label whose expression gives an empty string or a string that is not valid UTF-8: the metric counts the decision all the same. A value longer than 128 bytes is cut at a character boundary.
+- tessera counts each condition and each label that fails, with the causes of an indeterminate condition, and each label that gives a string that is not valid UTF-8, with the cause `expression`, in [`tessera_custom_metric_errors_total`](./metrics.md#tessera-custom-metric-errors-total). It does not count an empty string: to tell an address that the database does not have from a failure, write `geo.found ? geo.country.code : "unknown"`, which gives `unknown` for the first and `-` for the second.
+
+The labels are published on the admin listener, so the expressions of a custom metric cannot read what a [decision field](#decision-fields) cannot read. Each such read is a configuration error at the position of `request`, with a message that names a custom metric:
+
+| Expression | Error |
+| --- | --- |
+| `request.query`, `has(request.query)` | `a custom metric cannot read request.query` |
+| `request.headers["authorization"]`, and the same for the other secret headers | `a custom metric cannot read a secret header` |
+| `request.headers[request.host]`, `size(request.headers)` | `a custom metric can read request.headers only by a literal name, such as request.headers["user-agent"]` |
+| `[request][0].host` | `a custom metric can read request only through its attributes, such as request.host` |
+
+### `decision`
+
+The expressions of a custom metric read the outcome of the decision, through the attributes of `decision`:
+
+| Attribute | Type | Content |
+| --- | --- | --- |
+| `decision.action` | `string` | What the policy decided: `allow` or `deny`. |
+| `decision.enforced` | `bool` | `false` when [`policy.mode: audit`](./configuration.md#policy-mode) let a denial through, `true` otherwise. |
+| `decision.rule` | `string` | The rule that decided, or `default` when no rule decided. |
+| `decision.reason` | `string` | Why: `rule`, a rule whose condition is true; `default`, no rule decided, and [`policy.default_action`](./configuration.md#policy-default-action) applied; `error`, a `deny` rule whose condition is indeterminate. |
+
+They have the values of `action`, `enforced`, `rule` and `reason` in the [`decision`](./logs.md#decision) event and in [`tessera_decisions_total`](./metrics.md#tessera-decisions-total). A rule name starts with a letter, so `decision.rule` is never `-`. No other expression reads `decision`: in a condition of a rule, an upstream header or a decision field, it is a configuration error at the position of `decision`, `decision can be read only in the expressions of metrics.custom`.
+
 ## Attributes
 
 | Attribute | Type | Content |
@@ -65,6 +101,7 @@ A header named by a literal reads as in a condition: `request.headers["user-agen
 | `geo` | `tessera.Geo` | The enrichment that says where the client address is, from the database of [`enrichment.geo`](./configuration.md#enrichment-geo), read through its fields `geo.found`, `geo.country`, `geo.continent`, `geo.subdivisions`, `geo.city`, `geo.postal_code`, `geo.timezone` and `geo.location`: see [`geo`](#geo). |
 | `asn` | `tessera.ASN` | The enrichment that says which autonomous system the client address is in, from the database of [`enrichment.asn`](./configuration.md#enrichment-asn), read through its fields `asn.found`, `asn.number` and `asn.organization`: see [`asn`](#asn). |
 | `ua` | `tessera.UserAgent` | The enrichment that describes the client software, from the `user-agent` header, with the analysis of [`enrichment.user_agent`](./configuration.md#enrichment-user-agent), read through its fields `ua.browser`, `ua.os`, `ua.device`, `ua.is_bot` and `ua.bot`: see [`ua`](#ua). |
+| `decision` | `tessera.Decision` | The outcome of the decision, read through its fields `decision.action`, `decision.enforced`, `decision.rule` and `decision.reason`, in the expressions of a custom metric only: see [`decision`](#decision). |
 
 tessera reads the request as Envoy describes it, and changes it only as follows:
 
@@ -85,7 +122,7 @@ tessera reads the request as Envoy describes it, and changes it only as follows:
 | `list`, `map` | Written as `["GET", "HEAD"]` and `{"a": 1}`. `request.headers` is a `map(string, string)`. |
 | `tessera.IP` | An IPv4 or IPv6 address. An IPv4-mapped IPv6 address, such as `::ffff:192.0.2.10`, is the IPv4 address `192.0.2.10`. Two addresses compare with `==` and `!=`; nothing else compares or converts them, but the functions below. |
 | `tessera.CIDRSet`, `tessera.ASNSet`, `tessera.StringSet`, `tessera.AreaSet` | A set of networks, of autonomous system numbers, of strings, or of geographic areas: a set of type `cidr`, `asn`, `string` or `area`. Only `contains` reads it. |
-| `tessera.Geo`, `tessera.ASN`, `tessera.UserAgent` | The values of `geo`, `asn` and `ua`, read through their fields. A value compares equal only to itself: `geo == geo` is `true` in a decision, and no other value equals it. |
+| `tessera.Geo`, `tessera.ASN`, `tessera.UserAgent`, `tessera.Decision` | The values of `geo`, `asn`, `ua` and `decision`, read through their fields. A value compares equal only to itself: `geo == geo` is `true` in a decision, and no other value equals it. |
 | `tessera.GeoCountry`, `tessera.GeoContinent`, `tessera.GeoSubdivision`, `tessera.GeoPoint`, `tessera.UserAgentBrowser`, `tessera.UserAgentOS`, `tessera.UserAgentBot` | The country, the continent, a subdivision and the location of [`geo`](#geo), and the browser, the operating system and the bot of [`ua`](#ua), read through their fields. Two values of one of these types are equal when all their fields are equal: `==`, `!=` and `in` compare them field by field, and so does `==` between two lists of them. |
 
 ## Functions
@@ -131,7 +168,7 @@ On an area set, `contains` takes the location of [`geo`](#geo), and needs [`enri
 
 A set is not a value: `sets.<name>` alone, `sets`, `has(sets.<name>)`, a comparison of sets and a list of sets are errors. So are an argument of another type, such as `sets.office.contains("192.0.2.10")` for a `cidr` set, and a set that [`sets`](./configuration.md#sets) does not declare (see [Errors](#errors)). `s.contains(t)` on strings stays the standard function.
 
-All the expressions of one decision, its upstream headers and decision fields included, read the sets as they were when it started: a set that changes meanwhile changes nothing for it. When a set is unavailable, `contains` answers what its [`on_unavailable`](./configuration.md#sets-name-on-unavailable) says, whatever its argument, but for an absent `geo.location`, which is in no area: with `fail`, the default, the condition is [indeterminate](#indeterminate-conditions).
+All the expressions of one decision, its upstream headers, decision fields and custom metrics included, read the sets as they were when it started: a set that changes meanwhile changes nothing for it. When a set is unavailable, `contains` answers what its [`on_unavailable`](./configuration.md#sets-name-on-unavailable) says, whatever its argument, but for an absent `geo.location`, which is in no area: with `fail`, the default, the condition is [indeterminate](#indeterminate-conditions).
 
 ## Enrichments
 
@@ -246,7 +283,7 @@ A browser built on another keeps its own name: Edge is `Edge`, not `Chrome`, and
 
 ### When tessera computes an enrichment
 
-tessera computes an enrichment only when an expression reads it, at the first read in a decision: it looks the client address up in the database of `geo` or `asn`, and analyzes the `user-agent` header for `ua`. A request that a rule decides before any rule reads an enrichment, and whose upstream headers and decision fields do not read it, computes nothing. The lookup reads the whole record once, and the analysis gives every attribute of `ua` at once: every later read in the same decision, by another field, another rule, an upstream header or a decision field, reuses them. Each decision reads the databases as they were when it started: a database that tessera replaces meanwhile changes nothing for it, its upstream headers and decision fields included. The records of recent headers stay in a cache that every decision shares, which [`enrichment.user_agent.cache_entries`](./configuration.md#enrichment-user-agent-cache-entries) describes.
+tessera computes an enrichment only when an expression reads it, at the first read in a decision: it looks the client address up in the database of `geo` or `asn`, and analyzes the `user-agent` header for `ua`. A request that a rule decides before any rule reads an enrichment, and whose upstream headers, decision fields and custom metrics do not read it, computes nothing. The lookup reads the whole record once, and the analysis gives every attribute of `ua` at once: every later read in the same decision, by another field, another rule, an upstream header, a decision field or a custom metric, reuses them. Each decision reads the databases as they were when it started: a database that tessera replaces meanwhile changes nothing for it, its upstream headers, decision fields and custom metrics included. The records of recent headers stay in a cache that every decision shares, which [`enrichment.user_agent.cache_entries`](./configuration.md#enrichment-user-agent-cache-entries) describes.
 
 Without a client address, reading `geo` or `asn` fails, `geo.found`, `has(geo.location)` and `size(geo.subdivisions)` included, with the cause `client_ip_missing`: `!has(geo.location)` cannot let a `deny` rule open. A record that tessera cannot read, such as one whose fields have other types than in the schema, fails the read with the cause `database_error`: tessera never takes it for an address that the database does not have. Reading `ua` never fails for want of data; a failure inside tessera while it analyzes the header fails every read of `ua` in the decision, with the cause `panic`. See [Indeterminate conditions](#indeterminate-conditions).
 
@@ -303,7 +340,8 @@ An expression that does not compile stops `tessera config validate` and `tessera
 | `ua.browser == "Chrome"` | `found no matching overload for '_==_' applied to '(tessera.UserAgentBrowser, string)'` |
 | `request.host == 443` | `found no matching overload for '_==_' applied to '(string, int)'` |
 | `request.path` | `the condition must be a bool, not string` |
-| `request.path == "/"`, as an upstream header or a decision field | `the expression must be a string, not bool` |
+| `request.path == "/"`, as an upstream header, a decision field or a label of a custom metric | `the expression must be a string, not bool` |
+| `decision.action == "deny"`, in a rule, an upstream header or a decision field | `decision can be read only in the expressions of metrics.custom` |
 | `client.ip.inCidr("192.0.2.1/24")` | `invalid network: the network has bits set after the prefix length: write its first address, such as 192.0.2.0/24` |
 | `sets.office.contains("192.0.2.10")`, `office` of type `cidr` | `found no matching overload for 'contains' applied to 'tessera.CIDRSet.(string)'` |
 | `sets.stores.contains(client.ip)`, `stores` of type `area` | `found no matching overload for 'contains' applied to 'tessera.AreaSet.(tessera.IP)'` |

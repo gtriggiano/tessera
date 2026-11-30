@@ -62,7 +62,9 @@ Each event has a level: `debug`, `info`, `warn` or `error`. [`log.level`](./conf
 | [`decision`](#decision) | `info` or `warn` | tessera decided a request, and [`log.decisions`](./configuration.md#log-decisions) selects it. |
 | [`decision_logs_dropped`](#decision-logs-dropped) | `warn` | `decision` events were dropped because their queue was full. |
 | [`evaluation_error`](#evaluation-error) | `warn` | Conditions of a rule could not be evaluated. |
-| [`panic_recovered`](#panic-recovered) | `error` | tessera recovered from a failure of its own code, while it evaluated a condition or elsewhere while it handled a call. |
+| [`custom_metric_overflow`](#custom-metric-overflow) | `warn` | A custom metric did not count decisions because it had its `max_series` series. |
+| [`custom_metrics_dropped`](#custom-metrics-dropped) | `warn` | No custom metric counted decisions because their queue was full. |
+| [`panic_recovered`](#panic-recovered) | `error` | tessera recovered from a failure of its own code, while it evaluated an expression, while it handled a call or while it counted a decision in the custom metrics. |
 
 [Signals of `serve`](./cli.md#signals-of-serve) describes when each event of a shutdown happens.
 
@@ -78,16 +80,17 @@ The first event of `tessera serve`, written before any listener opens. It is the
 
 ### `config_warning`
 
-A problem of the configuration that does not make it invalid, such as a set, a database or the analysis of the user-agent header that no rule, [upstream header](./configuration.md#upstream-headers) or [decision field](./configuration.md#log-decision-fields) reads. `tessera serve` writes one event for each warning, in the order of the file, right after `starting`, and [`tessera config validate`](./cli.md#tessera-config-validate) prints the same warnings.
+A problem of the configuration that does not make it invalid: a set, a database or the analysis of the user-agent header that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads, or a label of a custom metric whose value can be an attribute whose values clients choose (see [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels)). `tessera serve` writes one event for each warning, in the order of the file, right after `starting`, and [`tessera config validate`](./cli.md#tessera-config-validate) prints the same warnings.
 
 ```text
-ts=2026-11-22T10:15:00.124Z level=warn msg=config_warning key=sets.office warning="the set is not used by any rule, upstream header or decision field"
+ts=2026-11-22T10:15:00.124Z level=warn msg=config_warning key=sets.office warning="the set is not used by any rule, upstream header, decision field or custom metric"
+ts=2026-11-22T10:15:00.124Z level=warn msg=config_warning key=metrics.custom.geo_decisions.labels.host warning="the label reads request.host, whose values clients choose: only max_series bounds its series"
 ```
 
 | Field | Value |
 | --- | --- |
-| `key` | The key of the configuration that the warning is about, such as `sets.office`, `enrichment.asn` or `enrichment.user_agent`. |
-| `warning` | The problem. It never repeats a configured value. |
+| `key` | The key of the configuration that the warning is about, such as `sets.office`, `enrichment.asn`, `enrichment.user_agent` or `metrics.custom.geo_decisions.labels.host`. |
+| `warning` | The problem: `the set is not used by any rule, upstream header, decision field or custom metric`, `the database is not used by any rule, upstream header, decision field or custom metric`, `the enrichment is not used by any rule, upstream header, decision field or custom metric`, or `the label reads <attribute>, whose values clients choose: only max_series bounds its series`, where `<attribute>` is the attribute, such as `request.host`, and `request.headers` for a header. It never repeats a configured value. |
 
 ### `listening`
 
@@ -312,13 +315,40 @@ ts=2026-11-22T10:16:04.513Z level=warn msg=evaluation_error rule=office cause=cl
 | `cause` | `client_ip_missing`, `expression`, `panic`, `set_unavailable` or `database_error`, as in [`tessera_rule_evaluation_errors_total`](./metrics.md#tessera-rule-evaluation-errors-total). |
 | `count` | The conditions of this rule with this cause since the previous `evaluation_error` for them. |
 
-### `panic_recovered`
+### `custom_metric_overflow`
 
-tessera recovered from a failure of its own code, and went on serving. During the evaluation of the condition of a rule, the condition is indeterminate, unless `&&` or `\|\|` absorbs the failure; the event comes in both cases. During the evaluation of an [upstream header](./configuration.md#upstream-headers), the header is removed, and during that of a [decision field](./configuration.md#log-decision-fields), the field is empty: the event has an empty `rule`. Anywhere else in the handling of a call, the call fails without a decision (see [Failure modes](./failure-modes.md)). tessera writes the first one at once, then at most one event every 10 seconds for each rule, and the rest when the shutdown ends.
+A [custom metric](./configuration.md#metrics-custom) did not count decisions because it had its [`max_series`](./configuration.md#metrics-custom-name-max-series) series and their combinations of the values of its labels were new. tessera writes the first one at once, then at most one event every 10 seconds for each metric, and the rest when the shutdown ends. [`tessera_custom_metric_overflow_total`](./metrics.md#tessera-custom-metric-overflow-total) counts the same decisions.
+
+```text
+ts=2026-11-22T10:16:04.513Z level=warn msg=custom_metric_overflow metric=geo_decisions overflow=1 overflow_total=1
+```
 
 | Field | Value |
 | --- | --- |
-| `rule` | The rule, or empty for a failure outside the evaluation of a condition, as in an upstream header or a decision field. |
+| `metric` | The name of the metric in `metrics.custom`. |
+| `overflow` | The decisions that the metric did not count since the previous `custom_metric_overflow` for it. |
+| `overflow_total` | The decisions that the metric did not count since tessera started. |
+
+### `custom_metrics_dropped`
+
+The queue of the [custom metrics](./metrics.md#when-tessera-counts) was full, and tessera dropped decisions instead of queueing them: no custom metric counted them. tessera writes the first one at once, then at most one event every 10 seconds, and the rest when the shutdown ends. [`tessera_custom_metric_dropped_total`](./metrics.md#tessera-custom-metric-dropped-total) counts the same decisions.
+
+```text
+ts=2026-11-22T10:16:04.513Z level=warn msg=custom_metrics_dropped dropped=118 dropped_total=119
+```
+
+| Field | Value |
+| --- | --- |
+| `dropped` | The decisions dropped since the previous `custom_metrics_dropped`. |
+| `dropped_total` | The decisions dropped since tessera started. |
+
+### `panic_recovered`
+
+tessera recovered from a failure of its own code, and went on serving. During the evaluation of the condition of a rule, the condition is indeterminate, unless `&&` or `\|\|` absorbs the failure; the event comes in both cases. During the evaluation of an [upstream header](./configuration.md#upstream-headers), the header is removed; during that of a [decision field](./configuration.md#log-decision-fields), the field is empty; and during that of an expression of a [custom metric](./configuration.md#metrics-custom), its `when` leaves the decision out of the metric, or its label has the value `-`: the event has an empty `rule`. Anywhere else in the handling of a call, the call fails without a decision (see [Failure modes](./failure-modes.md)). Anywhere else while tessera counts a decision in the custom metrics, the metrics that it has not counted the decision in yet do not count it. tessera writes the first one at once, then at most one event every 10 seconds for each rule, and the rest when the shutdown ends.
+
+| Field | Value |
+| --- | --- |
+| `rule` | The rule, or empty for a failure outside the evaluation of a condition, as in an upstream header, a decision field or a custom metric. |
 | `count` | The failures in this rule, or outside a rule, since the previous `panic_recovered` for it. |
 | `error` | What failed, for the first of them: the message of the Go runtime, such as `assignment to entry in nil map`, or the type of the value of the failure. |
 | `stack` | The stack of the first of them, at most 16 KiB: report it with the [bug](https://github.com/gtriggiano/tessera/issues). |
@@ -327,4 +357,4 @@ tessera recovered from a failure of its own code, and went on serving. During th
 
 - The query of a request, and the values of its [secret headers](./configuration.md#secret-headers): `authorization`, `proxy-authorization`, `cookie` and those of `secret_headers`. A [decision field](./configuration.md#log-decision-fields) cannot read them. What tessera derives from a secret header, such as the attributes of `ua`, is not secret (see [`secret_headers`](./configuration.md#secret-headers)).
 - The other headers of a request, but `x-request-id`, which is `request_id`, unless a decision field reads them.
-- Configuration values, except the path of the configuration file, the addresses of the listeners, the keys that `config_warning` names, the names of the rules, of the sets and of the decision fields, and the types of the sets. The names of `secret_headers` and of `upstream.headers` are never logged. The value of a decision field is not a configuration value: it is what its expression computes for the request.
+- Configuration values, except the path of the configuration file, the addresses of the listeners, the keys that `config_warning` names, the names of the rules, of the sets, of the decision fields and of the custom metrics, and the types of the sets. The names of `secret_headers` and of `upstream.headers` are never logged. The value of a decision field is not a configuration value: it is what its expression computes for the request.
