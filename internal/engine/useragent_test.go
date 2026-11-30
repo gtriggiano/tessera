@@ -22,8 +22,10 @@ func TestUserAgent(t *testing.T) {
 		{Name: "old-ios", When: `ua.os.name == "iOS" && ua.browser.major < 15`, Action: Deny},
 	}, UpstreamHeaders: []NamedExpression{
 		{Name: "x-client-device", Expression: `ua.device`},
+		{Name: "x-client-os-detected", Expression: `string(ua.os.detected)`},
 	}, DecisionFields: []NamedExpression{
 		{Name: "bot", Expression: `ua.bot.name`},
+		{Name: "browser_detected", Expression: `string(ua.browser.detected)`},
 	}}, Options{UserAgent: ua})
 	decide := func(agent, path string) Decision {
 		t.Helper()
@@ -52,7 +54,7 @@ func TestUserAgent(t *testing.T) {
 	if curl == "" {
 		t.Fatal("curl has no bot name")
 	}
-	if fields := e.DecisionFields(d); !reflect.DeepEqual(fields, []Field{{Name: "bot", Value: curl}}) {
+	if fields := e.DecisionFields(d); !reflect.DeepEqual(fields, []Field{{Name: "bot", Value: curl}, {Name: "browser_detected", Value: "false"}}) {
 		t.Errorf("fields %+v", fields)
 	}
 	if hits, misses := lookups(); hits != 0 || misses != 1 {
@@ -65,11 +67,11 @@ func TestUserAgent(t *testing.T) {
 	if d.Action != Deny || d.Rule != "old-ios" {
 		t.Fatalf("old iOS: %+v", summary(d))
 	}
-	if fields := e.DecisionFields(d); !reflect.DeepEqual(fields, []Field{{Name: "bot", Value: ""}}) {
+	if fields := e.DecisionFields(d); !reflect.DeepEqual(fields, []Field{{Name: "bot", Value: ""}, {Name: "browser_detected", Value: "true"}}) {
 		t.Errorf("fields %+v", fields)
 	}
 	d = decide(chromeWindows, "/")
-	if d.Rule != "desktop" || !reflect.DeepEqual(d.Upstream, []UpstreamHeader{{Name: "x-client-device", Value: "desktop"}}) {
+	if d.Rule != "desktop" || !reflect.DeepEqual(d.Upstream, []UpstreamHeader{{Name: "x-client-device", Value: "desktop"}, {Name: "x-client-os-detected", Value: "true"}}) {
 		t.Errorf("desktop: %+v", summary(d))
 	}
 	e.DecisionFields(d)
@@ -88,7 +90,7 @@ func TestUserAgent(t *testing.T) {
 	// Without the header, ua reads empty values: the request is no bot,
 	// and nothing is looked up.
 	d = decide("", "/checkout/pay")
-	if d.Action != Allow || d.Rule != DefaultRule || !reflect.DeepEqual(d.Upstream, []UpstreamHeader{{Name: "x-client-device", Value: "unknown"}}) {
+	if d.Action != Allow || d.Rule != DefaultRule || !reflect.DeepEqual(d.Upstream, []UpstreamHeader{{Name: "x-client-device", Value: "unknown"}, {Name: "x-client-os-detected", Value: "false"}}) {
 		t.Errorf("without a user-agent header: %+v", summary(d))
 	}
 	if hits, misses := lookups(); hits != 1 || misses != 3 {

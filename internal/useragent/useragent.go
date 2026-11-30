@@ -72,6 +72,10 @@ type Browser struct {
 	Major, Minor int64
 }
 
+// Detected reports whether tessera recognizes the browser: whether its name
+// is not empty. It is false for a bot, and for an absent or empty header.
+func (b Browser) Detected() bool { return b.Name != "" }
+
 // OS is the operating system of a header.
 type OS struct {
 	// Name is the name of the operating system, from the table of tessera,
@@ -83,6 +87,11 @@ type OS struct {
 	Version      string
 	Major, Minor int64
 }
+
+// Detected reports whether tessera recognizes the operating system: whether
+// its name is not empty. It is false for a bot, and for an absent or empty
+// header.
+func (o OS) Detected() bool { return o.Name != "" }
 
 // Bot is the bot of a header.
 type Bot struct {

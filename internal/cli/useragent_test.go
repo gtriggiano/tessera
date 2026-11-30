@@ -100,8 +100,9 @@ func expectedBot(t *testing.T, header string) useragent.Bot {
 }
 
 // eval shows an object of ua that a rule reads whole as a CEL literal, its
-// strings in quotes and its integers without, and a field of an object
-// under its own name; with --output json, the literal is the value.
+// strings in quotes and its bools and integers without, detected first, and
+// a field of an object under its own name; with --output json, the literal
+// is the value.
 func TestEvalUserAgentObjects(t *testing.T) {
 	path := writeConfig(t, `enrichment:
   user_agent: {}
@@ -110,7 +111,7 @@ policy:
   rules:
     - name: objects
       action: deny
-      when: ua.browser == ua.browser && ua.os == ua.os && ua.bot == ua.bot && ua.is_bot
+      when: ua.browser == ua.browser && ua.os == ua.os && ua.bot == ua.bot && ua.is_bot && !ua.browser.detected && !ua.os.detected
     - name: fields
       action: deny
       when: ua.browser.minor == 0 && ua.os.major == 10 && ua.os.minor == 0 && ua.bot.description == "" && ua.browser.version != ""
@@ -121,15 +122,17 @@ policy:
 		agent  string
 		output string
 	}{
-		{"a browser", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36", `ua.bot              {name: "", description: ""}
-ua.bot.description  ""
-ua.browser          {name: "Chrome", version: "131.0.6778", major: 131, minor: 0}
-ua.browser.minor    0
-ua.browser.version  "131.0.6778"
-ua.is_bot           false
-ua.os               {name: "Windows", version: "10.0.0", major: 10, minor: 0}
-ua.os.major         10
-ua.os.minor         0
+		{"a browser", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36", `ua.bot               {name: "", description: ""}
+ua.bot.description   ""
+ua.browser           {detected: true, name: "Chrome", version: "131.0.6778", major: 131, minor: 0}
+ua.browser.detected  true
+ua.browser.minor     0
+ua.browser.version   "131.0.6778"
+ua.is_bot            false
+ua.os                {detected: true, name: "Windows", version: "10.0.0", major: 10, minor: 0}
+ua.os.detected       true
+ua.os.major          10
+ua.os.minor          0
 
 objects  false
 fields   true -> deny
@@ -137,10 +140,12 @@ fields   true -> deny
 decision: deny (rule fields, reason rule)
 response: status 403
 `},
-		{"a bot", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", `ua.bot      {name: ` + strconv.Quote(googlebot.Name) + `, description: ` + strconv.Quote(googlebot.Description) + `}
-ua.browser  {name: "", version: "", major: 0, minor: 0}
-ua.is_bot   true
-ua.os       {name: "", version: "", major: 0, minor: 0}
+		{"a bot", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", `ua.bot               {name: ` + strconv.Quote(googlebot.Name) + `, description: ` + strconv.Quote(googlebot.Description) + `}
+ua.browser           {detected: false, name: "", version: "", major: 0, minor: 0}
+ua.browser.detected  false
+ua.is_bot            true
+ua.os                {detected: false, name: "", version: "", major: 0, minor: 0}
+ua.os.detected       false
 
 objects  true -> deny
 
@@ -160,7 +165,7 @@ response: status 403
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"attributes":[{"name":"ua.bot","value":` + string(curl) + `},{"name":"ua.browser","value":"{name: \"\", version: \"\", major: 0, minor: 0}"},{"name":"ua.is_bot","value":"true"},{"name":"ua.os","value":"{name: \"\", version: \"\", major: 0, minor: 0}"}],"rules":[{"name":"objects","action":"deny","mode":"enforce","result":"true"}],"decision":{"action":"deny","enforced":true,"rule":"objects","reason":"rule","response":{"status":403,"body":"","headers":{}}}}` + "\n"
+	want := `{"attributes":[{"name":"ua.bot","value":` + string(curl) + `},{"name":"ua.browser","value":"{detected: false, name: \"\", version: \"\", major: 0, minor: 0}"},{"name":"ua.browser.detected","value":"false"},{"name":"ua.is_bot","value":"true"},{"name":"ua.os","value":"{detected: false, name: \"\", version: \"\", major: 0, minor: 0}"},{"name":"ua.os.detected","value":"false"}],"rules":[{"name":"objects","action":"deny","mode":"enforce","result":"true"}],"decision":{"action":"deny","enforced":true,"rule":"objects","reason":"rule","response":{"status":403,"body":"","headers":{}}}}` + "\n"
 	if code != 0 || errOut != "" || out != want {
 		t.Fatalf("json: code=%d stderr=%q stdout:\n%s\nwant:\n%s", code, errOut, out, want)
 	}

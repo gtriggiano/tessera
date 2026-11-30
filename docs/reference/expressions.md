@@ -227,12 +227,14 @@ geo.country.code == "IT" && geo.subdivisions.exists(s, s.code == "RM")
 
 | Attribute | Type | Content |
 | --- | --- | --- |
-| `ua.browser` | `tessera.UserAgentBrowser` | The browser, with the four fields below; for a bot, its strings are empty and its numbers `0`. |
+| `ua.browser` | `tessera.UserAgentBrowser` | The browser, with the five fields below; for a bot, its strings are empty, its numbers `0` and `ua.browser.detected` is `false`. |
+| `ua.browser.detected` | `bool` | Whether tessera recognizes the browser: `true` exactly when `ua.browser.name` is not empty. |
 | `ua.browser.name` | `string` | The name of the browser, from the list below, such as `Chrome`; empty when tessera does not recognize it. |
 | `ua.browser.version` | `string` | The version of the browser as `major.minor.patch`, such as `131.0.6778`; empty when it is unknown. A part that the header does not write is `0`: `Firefox/133.0` gives `133.0.0`. |
 | `ua.browser.major` | `int` | The first part of the version, such as `131`; `0` when the version is unknown. |
 | `ua.browser.minor` | `int` | The second part of the version, such as `0` for `131.0.6778`; `0` when the version is unknown. |
-| `ua.os` | `tessera.UserAgentOS` | The operating system, with the four fields below; for a bot, its strings are empty and its numbers `0`. |
+| `ua.os` | `tessera.UserAgentOS` | The operating system, with the five fields below; for a bot, its strings are empty, its numbers `0` and `ua.os.detected` is `false`. |
+| `ua.os.detected` | `bool` | Whether tessera recognizes the operating system: `true` exactly when `ua.os.name` is not empty. |
 | `ua.os.name` | `string` | The name of the operating system, from the list below, such as `Windows`; empty when tessera does not recognize it. |
 | `ua.os.version` | `string` | The version of the operating system as `major.minor.patch`, such as `17.6.0`; empty when it is unknown. |
 | `ua.os.major` | `int` | The first part of the version, such as `17` for `17.6.0`; `0` when the version is unknown. |
@@ -249,9 +251,9 @@ ua.device == "mobile" && ua.os.name == "iOS" && ua.browser.major < 15
 
 - tessera reads the `user-agent` header as Envoy gives it, with the values of a repeated header joined with a comma, and no other header: not the client hints, such as `Sec-CH-UA`. The value of the header stays `request.headers["user-agent"]`.
 - tessera analyzes the first 512 bytes of the header only: what follows them changes no attribute, and two headers with the same first 512 bytes have the same attributes.
-- A request without the `user-agent` header, or with an empty one, is not an error: the strings are empty, the numbers are `0`, `ua.device` is `unknown` and `ua.is_bot` is `false`. To decide on such requests, test the header: `!("user-agent" in request.headers) || request.headers["user-agent"] == ""`.
-- For a bot, `ua.device` is `bot`, `ua.is_bot` is `true`, and the fields of `ua.browser` and `ua.os` are empty and `0`, whatever its header names.
-- A header that tessera does not recognize is not an error either: the names and the versions are empty, the numbers are `0`, and `ua.device` is `unknown`.
+- A request without the `user-agent` header, or with an empty one, is not an error: the strings are empty, the numbers are `0`, `ua.browser.detected`, `ua.os.detected` and `ua.is_bot` are `false`, and `ua.device` is `unknown`. To decide on such requests, test the header: `!("user-agent" in request.headers) || request.headers["user-agent"] == ""`.
+- For a bot, `ua.device` is `bot`, `ua.is_bot` is `true`, and the strings of `ua.browser` and `ua.os` are empty, their numbers `0`, and `ua.browser.detected` and `ua.os.detected` are `false`, whatever its header names.
+- A header that tessera does not recognize is not an error either: the names and the versions are empty, the numbers are `0`, `ua.browser.detected` and `ua.os.detected` are `false`, and `ua.device` is `unknown`.
 - `ua.browser`, `ua.os` and `ua.bot` are never absent, and two of them compare field by field (see [Types](#types)): to test a name, compare the field, as `ua.browser.name == "Chrome"` does.
 - `ua` does not read the client address: it is available without one.
 

@@ -553,8 +553,8 @@ func databaseAttribute(name string, in *expr.Input) (evalAttribute, bool) {
 // userAgentAttribute returns the value of name when it is an attribute of ua,
 // as the decision analyzed the user-agent header: missing when the analysis
 // failed. An object read as a whole is written as a CEL literal, as an
-// object of geo is: {name: "Chrome", version: "131.0.6778", major: 131,
-// minor: 0}.
+// object of geo is: {detected: true, name: "Chrome", version: "131.0.6778",
+// major: 131, minor: 0}.
 func userAgentAttribute(name string, in *expr.Input) (evalAttribute, bool) {
 	field, ok := strings.CutPrefix(name, "ua.")
 	if !ok {
@@ -571,7 +571,9 @@ func userAgentAttribute(name string, in *expr.Input) (evalAttribute, bool) {
 	b, o := u.Browser, u.OS
 	switch field {
 	case "browser":
-		return value(literal("name", strconv.Quote(b.Name), "version", strconv.Quote(b.Version), "major", integer(b.Major), "minor", integer(b.Minor)), true)
+		return value(literal("detected", strconv.FormatBool(b.Detected()), "name", strconv.Quote(b.Name), "version", strconv.Quote(b.Version), "major", integer(b.Major), "minor", integer(b.Minor)), true)
+	case "browser.detected":
+		return value(strconv.FormatBool(b.Detected()), true)
 	case "browser.name":
 		return value(b.Name, false)
 	case "browser.version":
@@ -581,7 +583,9 @@ func userAgentAttribute(name string, in *expr.Input) (evalAttribute, bool) {
 	case "browser.minor":
 		return value(integer(b.Minor), true)
 	case "os":
-		return value(literal("name", strconv.Quote(o.Name), "version", strconv.Quote(o.Version), "major", integer(o.Major), "minor", integer(o.Minor)), true)
+		return value(literal("detected", strconv.FormatBool(o.Detected()), "name", strconv.Quote(o.Name), "version", strconv.Quote(o.Version), "major", integer(o.Major), "minor", integer(o.Minor)), true)
+	case "os.detected":
+		return value(strconv.FormatBool(o.Detected()), true)
 	case "os.name":
 		return value(o.Name, false)
 	case "os.version":

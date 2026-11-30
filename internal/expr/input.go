@@ -495,6 +495,15 @@ func intField[T any](pick func(v *T) int64) field {
 	}
 }
 
+// boolField declares a bool field of an object whose Go value is a *T.
+func boolField[T any](pick func(v *T) bool) field {
+	return field{
+		typ:   types.BoolType,
+		isSet: always,
+		get:   func(obj any) (any, error) { return types.Bool(pick(obj.(*T))), nil },
+	}
+}
+
 // browserVal is the value of a tessera.UserAgentBrowser. Two values with the
 // same fields are equal.
 type browserVal struct {
@@ -510,10 +519,11 @@ func (b *browserVal) Equal(other ref.Val) ref.Val {
 func (b *browserVal) Value() any { return b }
 
 var browserFields = map[string]field{
-	"name":    stringField(func(b *browserVal) string { return b.b.Name }),
-	"version": stringField(func(b *browserVal) string { return b.b.Version }),
-	"major":   intField(func(b *browserVal) int64 { return b.b.Major }),
-	"minor":   intField(func(b *browserVal) int64 { return b.b.Minor }),
+	"detected": boolField(func(b *browserVal) bool { return b.b.Detected() }),
+	"name":     stringField(func(b *browserVal) string { return b.b.Name }),
+	"version":  stringField(func(b *browserVal) string { return b.b.Version }),
+	"major":    intField(func(b *browserVal) int64 { return b.b.Major }),
+	"minor":    intField(func(b *browserVal) int64 { return b.b.Minor }),
 }
 
 // osVal is the value of a tessera.UserAgentOS. Two values with the same
@@ -531,10 +541,11 @@ func (o *osVal) Equal(other ref.Val) ref.Val {
 func (o *osVal) Value() any { return o }
 
 var osFields = map[string]field{
-	"name":    stringField(func(o *osVal) string { return o.os.Name }),
-	"version": stringField(func(o *osVal) string { return o.os.Version }),
-	"major":   intField(func(o *osVal) int64 { return o.os.Major }),
-	"minor":   intField(func(o *osVal) int64 { return o.os.Minor }),
+	"detected": boolField(func(o *osVal) bool { return o.os.Detected() }),
+	"name":     stringField(func(o *osVal) string { return o.os.Name }),
+	"version":  stringField(func(o *osVal) string { return o.os.Version }),
+	"major":    intField(func(o *osVal) int64 { return o.os.Major }),
+	"minor":    intField(func(o *osVal) int64 { return o.os.Minor }),
 }
 
 // botVal is the value of a tessera.UserAgentBot. Two values with the same

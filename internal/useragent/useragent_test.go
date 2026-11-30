@@ -579,6 +579,10 @@ func checkRecord(t *testing.T, header string, r Record) {
 	if !known(r.Device, set(Devices...)) || r.Device == "" {
 		t.Fatalf("%q: device %q", header, r.Device)
 	}
+	// A browser or an operating system is detected when it has a name.
+	if r.Browser.Detected() != (r.Browser.Name != "") || r.OS.Detected() != (r.OS.Name != "") {
+		t.Fatalf("%q: detected %v, %v with %+v", header, r.Browser.Detected(), r.OS.Detected(), r)
+	}
 	if r.IsBot {
 		if r.Device != DeviceBot || r.Browser != (Browser{}) || r.OS != (OS{}) {
 			t.Fatalf("%q: a bot with %+v", header, r)

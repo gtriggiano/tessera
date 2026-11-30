@@ -409,7 +409,7 @@ upstream:
 ```
 
 - tessera analyzes the header when an expression reads `ua`, and keeps the records of recent headers in a cache that every decision shares, whose number of entries [`enrichment.user_agent.cache_entries`](../reference/configuration.md#enrichment-user-agent-cache-entries) sets. Raise it when the share of lookups that find their header in the cache stays low (see [`tessera_enrichment_user_agent_cache_lookups_total`](../reference/metrics.md#tessera-enrichment-user-agent-cache-lookups-total)).
-- A request without the header, or with one that tessera does not recognize, is not an error: the names and the versions are empty, `ua.device` is `unknown` and `ua.is_bot` is `false`. A rule that denies bots does not deny it: to decide on requests without the header, test it, as `!("user-agent" in request.headers)` does.
+- A request without the header, or with one that tessera does not recognize, is not an error: the names and the versions are empty, `ua.browser.detected`, `ua.os.detected` and `ua.is_bot` are `false`, and `ua.device` is `unknown`. A rule that denies bots does not deny it: to decide on requests without the header, test it, as `!("user-agent" in request.headers)` does.
 - The names that `ua.browser.name`, `ua.os.name` and `ua.bot.name` take are in the [expressions reference](../reference/expressions.md#ua), with how tessera recognizes a bot and where `ua.bot.description` comes from.
 - To decide on a group of bots, put their names in a `string` [set](./sets.md), such as `blocked_bots` above, and look `ua.bot.name` up in it: take the names from the [bot names reference](../reference/bot-names.md), which lists every name that tessera gives, with its description.
 

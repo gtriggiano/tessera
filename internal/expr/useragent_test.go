@@ -20,6 +20,10 @@ const (
 	chromeWindows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36"
 	safariIPhone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1"
 	googlebot     = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+	// A browser that tessera recognizes on an operating system that it does
+	// not, and the other way around.
+	operaMini = "Opera/9.80 (J2ME/MIDP; Opera Mini/9.80 (S60; SymbOS; Opera Mobi/23.348; U; en) Presto/2.5.25 Version/10.54"
+	tizenTV   = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36"
 )
 
 // withUserAgent returns a request whose user-agent header is header, or that
@@ -64,6 +68,9 @@ func TestUserAgent(t *testing.T) {
 			`ua.os.name == "Windows" && ua.os.version == "10.0.0" && ua.os.major == 10 && ua.os.minor == 0 && ua.device == "desktop"`,
 			`!ua.is_bot && ua.bot.name == "" && ua.bot.description == "" && ua.browser.major >= 120`,
 			`ua == ua && has(ua.browser) && has(ua.browser.name) && has(ua.os.major) && has(ua.is_bot) && has(ua.bot.description)`,
+			`ua.browser.detected`,
+			`ua.os.detected`,
+			`has(ua.browser.detected) && has(ua.os.detected)`,
 		}},
 		{safariIPhone, []string{
 			`ua.browser.name == "Safari" && ua.os.name in ["iOS", "iPadOS"] && ua.device == "mobile"`,
@@ -74,9 +81,23 @@ func TestUserAgent(t *testing.T) {
 			"ua.bot.description == " + strconv.Quote(googlebotBot.Description),
 			`ua.browser.name == "" && ua.browser.version == "" && ua.browser.major == 0 && ua.browser.minor == 0`,
 			`ua.os.name == "" && ua.os.version == "" && ua.os.major == 0 && ua.os.minor == 0`,
+			`!ua.browser.detected && !ua.os.detected && has(ua.browser.detected)`,
 		}},
 		{"curl/8.7.1", []string{
 			"ua.bot.name == " + strconv.Quote(curlBot.Name) + " && ua.bot.description == " + strconv.Quote(curlBot.Description),
+			`!ua.browser.detected && !ua.os.detected`,
+		}},
+		// In a header that it does not recognize, tessera detects no
+		// browser, no operating system and no bot.
+		{"Mozilla/5.0", []string{
+			`!ua.browser.detected && !ua.os.detected && !ua.is_bot && ua.device == "unknown"`,
+		}},
+		// detected follows the name of each object on its own.
+		{operaMini, []string{
+			`ua.browser.detected && ua.browser.name == "Opera" && !ua.os.detected && ua.os.name == ""`,
+		}},
+		{tizenTV, []string{
+			`!ua.browser.detected && ua.browser.name == "" && ua.os.detected && ua.os.name == "Tizen"`,
 		}},
 	} {
 		for _, text := range tc.exprs {
@@ -102,7 +123,7 @@ func TestUserAgent(t *testing.T) {
 func TestUserAgentWithoutHeader(t *testing.T) {
 	env := newEnv(t, Options{UserAgent: true})
 	ua := useragent.New(100)
-	const empty = `ua.browser.name == "" && ua.browser.version == "" && ua.browser.major == 0 && ua.browser.minor == 0 && ua.os.name == "" && ua.os.version == "" && ua.os.major == 0 && ua.os.minor == 0 && ua.device == "unknown" && !ua.is_bot && ua.bot.name == "" && ua.bot.description == ""`
+	const empty = `!ua.browser.detected && ua.browser.name == "" && ua.browser.version == "" && ua.browser.major == 0 && ua.browser.minor == 0 && !ua.os.detected && ua.os.name == "" && ua.os.version == "" && ua.os.major == 0 && ua.os.minor == 0 && ua.device == "unknown" && !ua.is_bot && ua.bot.name == "" && ua.bot.description == ""`
 	for _, r := range []*request.Request{withUserAgent("", false), withUserAgent("", true)} {
 		if got, err := evalUA(t, env, ua, empty, r); !got || err != nil {
 			t.Errorf("headers %v: %v, %v", r.Headers, got, err)
@@ -212,6 +233,8 @@ func TestUserAgentCompileErrors(t *testing.T) {
 		{`ua.os.minor == "6"`, 1, 13, "found no matching overload for '_==_' applied to '(int, string)'"},
 		{`ua.browser.major == "131"`, 1, 18, "found no matching overload for '_==_' applied to '(int, string)'"},
 		{`ua.is_bot == "true"`, 1, 11, "found no matching overload for '_==_' applied to '(bool, string)'"},
+		{`ua.browser.detected == "true"`, 1, 21, "found no matching overload for '_==_' applied to '(bool, string)'"},
+		{`ua.os.detected == 1`, 1, 16, "found no matching overload for '_==_' applied to '(bool, int)'"},
 		{`ua == "curl"`, 1, 4, "found no matching overload for '_==_' applied to '(tessera.UserAgent, string)'"},
 		{`ua.browser == "Chrome"`, 1, 12, "found no matching overload for '_==_' applied to '(tessera.UserAgentBrowser, string)'"},
 		{`ua.os == ua.browser`, 1, 7, "found no matching overload for '_==_' applied to '(tessera.UserAgentOS, tessera.UserAgentBrowser)'"},
@@ -261,6 +284,7 @@ func TestUserAgentRead(t *testing.T) {
 		`has(ua.browser) && has(ua.os.major)`:             {`ua.browser ua.os.major`, true},
 		`ua.browser == ua.browser && ua.bot != ua.bot`:    {`ua.bot ua.browser`, true},
 		`ua.os in [ua.os] && ua.os.version != ""`:         {`ua.os ua.os.version`, true},
+		`!ua.browser.detected || has(ua.os.detected)`:     {`ua.browser.detected ua.os.detected`, true},
 		`[ua.bot].exists(b, b.description.contains("x"))`: {`ua.bot`, true},
 		`ua == ua`: {``, true},
 		`request.headers["user-agent"].contains("curl")`:    {`request.headers["user-agent"]`, false},
@@ -320,7 +344,7 @@ func TestUserAgentEquality(t *testing.T) {
 		return v.(ref.Val)
 	}
 	equal := func(a, b ref.Val) bool { return a.Equal(b) == types.True }
-	chrome, chrome2, safari, bot, curl := read(chromeWindows), read(chromeWindows), read(safariIPhone), read(googlebot), read("curl/8.7.1")
+	chrome, chrome2, safari, bot, curl, unknown := read(chromeWindows), read(chromeWindows), read(safariIPhone), read(googlebot), read("curl/8.7.1"), read("Mozilla/5.0")
 	for _, name := range []string{"browser", "os", "bot"} {
 		if field(chrome, name) == field(chrome2, name) {
 			t.Fatalf("%s: one value for two decisions", name)
@@ -342,6 +366,10 @@ func TestUserAgentEquality(t *testing.T) {
 		{bot, curl, "bot", false},
 		{bot, curl, "browser", true},
 		{bot, curl, "os", true},
+		// A bot and a header that tessera does not recognize have the same
+		// browser and operating system, which they do not detect.
+		{bot, unknown, "browser", true},
+		{bot, unknown, "os", true},
 	} {
 		if got := equal(field(tc.a, tc.name), field(tc.b, tc.name)); got != tc.equal {
 			t.Errorf("%s of %+v and %+v: equal %v, want %v", tc.name, tc.a.rec, tc.b.rec, got, tc.equal)
