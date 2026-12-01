@@ -9,7 +9,7 @@ The repository ships complete configuration files in `docs/examples/`, with the 
 | File | What it shows | Guide |
 | --- | --- | --- |
 | [`minimal.yaml`](#minimal-configuration) | The smallest valid configuration | |
-| [`quickstart.yaml`](#quickstart) | Three rules and a default action | [Quickstart](../guide/quickstart.md) |
+| [`quickstart.yaml`](#quickstart) | Three rules, a set and the analysis of the `user-agent` header | [Quickstart](../guide/quickstart.md) |
 | [`rules.yaml`](#rules) | A policy behind a load balancer, with audit mode | [Write policy rules](../guide/policy-rules.md) |
 | [`sets.yaml`](#sets) | Sets of networks and hosts, one read from a file | [Use sets](../guide/sets.md) |
 | [`area.yaml`](#areas) | An area set read from a GeoJSON file | [Use sets](../guide/sets.md#match-a-location-in-an-area) |
@@ -48,7 +48,7 @@ configuration valid
 
 <<< @/examples/quickstart.yaml{yaml}
 
-The policy of the [Quickstart](../guide/quickstart.md). It denies a blocked network, answers 404 for the admin pages, allows reads of `www.example.com`, and denies the rest. Adapt it: replace the network, the path and the host with yours.
+The policy of the [Quickstart](../guide/quickstart.md) and of the home page. It denies four AI crawlers with 403, and answers 404 for the admin pages outside the office networks. It allows reads of `www.example.com`, and denies the rest. Adapt it: replace the [bot names](./bot-names.md), the networks, the path and the host with yours.
 
 ## Rules
 

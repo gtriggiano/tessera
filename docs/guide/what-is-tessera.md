@@ -32,13 +32,13 @@ tessera sits in between. It does this one job, through Envoy's `ext_authz` filte
 
 ## The configuration at a glance
 
-One YAML file configures tessera. Only [`policy.default_action`](../reference/configuration.md#policy-default-action) is required in every file. Every other block is optional. This policy denies a blocked network, hides the admin pages, and allows reads of the public site:
+One YAML file configures tessera. Only [`policy.default_action`](../reference/configuration.md#policy-default-action) is required in every file. Every other block is optional. This policy keeps AI crawlers out, hides the admin pages from outside the office networks, and allows reads of the public site:
 
 <<< @/examples/quickstart.yaml{yaml}
 
 tessera evaluates the rules in order, and the first rule whose condition is true decides. A request that no rule decides gets the default action, here `deny`.
 
-The other top-level blocks of the file:
+The top-level blocks besides `policy`:
 
 | Block | What it controls | Read more |
 | --- | --- | --- |

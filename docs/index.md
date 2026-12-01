@@ -116,7 +116,7 @@ Save the policy of three rules in [A first policy](#a-first-policy), below, as `
 ```sh
 docker run --rm -v "$PWD/config.yaml:/etc/tessera/config.yaml:ro" \
   ghcr.io/gtriggiano/tessera:{{VERSION}} \
-  eval --ip 203.0.113.7 --host www.example.com --path /admin/users
+  eval --ip 192.0.2.10 --host www.example.com --path /admin/users
 ```
 
 **Binary:**
@@ -148,17 +148,19 @@ sudo install -m 0755 tessera /usr/local/bin/tessera
 :::
 
 ```sh
-tessera eval --config config.yaml --ip 203.0.113.7 --host www.example.com --path /admin/users
+tessera eval --config config.yaml --ip 192.0.2.10 --host www.example.com --path /admin/users
 ```
 
 Either way, tessera shows the result of each rule, and the decision:
 
 ```text
-client.ip     203.0.113.7
+client.ip     192.0.2.10
 request.path  "/admin/users"
+ua.bot.name   ""
+ua.is_bot     false
 
-blocked-networks  false         Networks blocked during an incident.
-admin             true -> deny  The admin pages, hidden from everyone.
+ai-crawlers  false         AI crawlers stay out of the site.
+admin        true -> deny  The admin pages, from the office only.
 
 decision: deny (rule admin, reason rule)
 response: status 404

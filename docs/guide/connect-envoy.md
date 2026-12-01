@@ -342,18 +342,15 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/admin/users
 
 ```text
 HTTP/1.1 404 Not Found
-content-length: 10
-content-type: text/plain
-date: Mon, 30 Nov 2026 15:09:52 GMT
+date: Tue, 01 Dec 2026 14:33:27 GMT
 server: envoy
-
-Not found.
+content-length: 0
 ```
 
 tessera writes a [`decision`](../reference/logs.md#decision) event for the denial on its standard output:
 
 ```text
-ts=2026-11-30T15:09:52.198Z level=warn msg=decision request_id=9b547ab1-befc-4084-b612-c8f376b28b02 host=www.example.com method=GET path=/admin/users client_ip=172.21.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.027
+ts=2026-12-01T14:33:27.922Z level=warn msg=decision request_id=f760efb1-8534-42e4-9ff3-e536bc4f0e6d host=www.example.com method=GET path=/admin/users client_ip=172.21.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.038
 ```
 
 The metric [`tessera_decisions_total`](../reference/metrics.md#tessera-decisions-total), on the admin listener, counts both decisions:
@@ -366,9 +363,9 @@ curl -s http://127.0.0.1:9090/metrics | grep '^tessera_decisions_total'
 tessera_decisions_total{action="allow",enforced="true",reason="rule",rule="public-site"} 1
 tessera_decisions_total{action="deny",enforced="true",reason="default",rule="default"} 0
 tessera_decisions_total{action="deny",enforced="true",reason="error",rule="admin"} 0
-tessera_decisions_total{action="deny",enforced="true",reason="error",rule="blocked-networks"} 0
+tessera_decisions_total{action="deny",enforced="true",reason="error",rule="ai-crawlers"} 0
 tessera_decisions_total{action="deny",enforced="true",reason="rule",rule="admin"} 1
-tessera_decisions_total{action="deny",enforced="true",reason="rule",rule="blocked-networks"} 0
+tessera_decisions_total{action="deny",enforced="true",reason="rule",rule="ai-crawlers"} 0
 ```
 
 Stop tessera, and send the first request again:
@@ -379,7 +376,7 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/
 
 ```text
 HTTP/1.1 503 Service Unavailable
-date: Mon, 30 Nov 2026 16:38:37 GMT
+date: Tue, 01 Dec 2026 14:33:34 GMT
 server: envoy
 content-length: 0
 ```

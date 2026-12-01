@@ -19,7 +19,7 @@ In an empty directory, create `config.yaml`:
 
 <<< @/examples/quickstart.yaml{yaml}
 
-The policy denies requests from the network `198.51.100.0/24`, answers 404 for the admin pages, and allows reads of `www.example.com`. tessera evaluates the rules in order, and the first rule whose condition is true decides. A request that no rule decides gets [`policy.default_action`](../reference/configuration.md#policy-default-action), here `deny`.
+The policy keeps AI crawlers out of the site, hides the admin pages from outside the office networks, and allows reads of `www.example.com`. With [`enrichment.user_agent`](../reference/configuration.md#enrichment-user-agent), the rules read the client software from the `user-agent` header, in `ua`. The [set](./sets.md) `office` holds the office networks. tessera evaluates the rules in order, and the first rule whose condition is true decides. A request that no rule decides gets [`policy.default_action`](../reference/configuration.md#policy-default-action), here `deny`.
 
 ## Check the configuration
 
@@ -53,36 +53,39 @@ The image reads its configuration from `/etc/tessera/config.yaml`, so the Docker
 ```sh [Docker]
 docker run --rm -v "$PWD/config.yaml:/etc/tessera/config.yaml:ro" \
   ghcr.io/gtriggiano/tessera:{{VERSION}} \
-  eval --ip 203.0.113.7 --host www.example.com --path /
+  eval --ip 192.0.2.10 --host www.example.com --path /
 ```
 
 ```sh [Binary]
-tessera eval --config config.yaml --ip 203.0.113.7 --host www.example.com --path /
+tessera eval --config config.yaml --ip 192.0.2.10 --host www.example.com --path /
 ```
 
 :::
 
 ```text
-client.ip       203.0.113.7
+client.ip       192.0.2.10
 request.host    "www.example.com"
 request.method  "GET"
 request.path    "/"
+ua.bot.name     ""
+ua.is_bot       false
 
-blocked-networks  false          Networks blocked during an incident.
-admin             false          The admin pages, hidden from everyone.
-public-site       true -> allow  The public pages, read only.
+ai-crawlers  false          AI crawlers stay out of the site.
+admin        false          The admin pages, from the office only.
+public-site  true -> allow  The public site, read only.
 
 decision: allow (rule public-site, reason rule)
 ```
 
-The same request from a blocked network, with `--ip 198.51.100.7`, stops at the first rule:
+The same request from GPTBot, OpenAI's crawler, stops at the first rule. Add its header to the command, with `--header 'user-agent: Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)'`:
 
 ```text
-client.ip  198.51.100.7
+ua.bot.name  "OpenAI GPT"
+ua.is_bot    true
 
-blocked-networks  true -> deny  Networks blocked during an incident.
+ai-crawlers  true -> deny  AI crawlers stay out of the site.
 
-decision: deny (rule blocked-networks, reason rule)
+decision: deny (rule ai-crawlers, reason rule)
 response: status 403
 ```
 
@@ -207,13 +210,31 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/
 HTTP/1.1 200 OK
 content-length: 27
 content-type: text/plain
-date: Mon, 30 Nov 2026 15:07:21 GMT
+date: Tue, 01 Dec 2026 14:31:57 GMT
 server: envoy
 
 Hello from behind tessera.
 ```
 
-The admin pages get the response of the rule `admin`:
+A request from GPTBot gets the response of the rule `ai-crawlers`:
+
+```sh
+curl -i -H 'Host: www.example.com' \
+  -A 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)' \
+  http://127.0.0.1:8080/docs
+```
+
+```text
+HTTP/1.1 403 Forbidden
+content-length: 23
+content-type: text/plain
+date: Tue, 01 Dec 2026 14:31:57 GMT
+server: envoy
+
+No AI crawlers, please.
+```
+
+The admin pages get the 404 of the rule `admin`, because the request does not come from an office network:
 
 ```sh
 curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/admin/users
@@ -221,12 +242,9 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/admin/users
 
 ```text
 HTTP/1.1 404 Not Found
-content-length: 10
-content-type: text/plain
-date: Mon, 30 Nov 2026 15:07:21 GMT
+date: Tue, 01 Dec 2026 14:31:57 GMT
 server: envoy
-
-Not found.
+content-length: 0
 ```
 
 A `POST` matches no rule, and the default action denies it with 403:
@@ -237,7 +255,7 @@ curl -i -X POST -H 'Host: www.example.com' http://127.0.0.1:8080/
 
 ```text
 HTTP/1.1 403 Forbidden
-date: Mon, 30 Nov 2026 15:07:21 GMT
+date: Tue, 01 Dec 2026 14:31:57 GMT
 server: envoy
 content-length: 0
 ```
@@ -252,11 +270,12 @@ docker compose logs --no-log-prefix tessera
 
 ```text
 ...
-ts=2026-11-30T15:07:15.787Z level=info msg=listening listener=grpc address=[::]:9001
-ts=2026-11-30T15:07:15.787Z level=info msg=listening listener=admin address=[::]:9090
-ts=2026-11-30T15:07:15.787Z level=info msg=ready
-ts=2026-11-30T15:07:21.216Z level=warn msg=decision request_id=2400a901-7ab6-4277-96f1-bb86d035333f host=www.example.com method=GET path=/admin/users client_ip=172.21.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.04
-ts=2026-11-30T15:07:21.280Z level=warn msg=decision request_id=086cd75c-817b-4d67-a2b8-05940f090f55 host=www.example.com method=POST path=/ client_ip=172.21.0.1 action=deny enforced=true rule=default reason=default duration_ms=0.03
+ts=2026-12-01T14:31:51.279Z level=info msg=listening listener=grpc address=[::]:9001
+ts=2026-12-01T14:31:51.279Z level=info msg=listening listener=admin address=[::]:9090
+ts=2026-12-01T14:31:51.279Z level=info msg=ready
+ts=2026-12-01T14:31:57.475Z level=warn msg=decision request_id=45f2a354-2d37-4f5c-8d3d-23ddcc6e6ff6 host=www.example.com method=GET path=/docs client_ip=172.21.0.1 action=deny enforced=true rule=ai-crawlers reason=rule duration_ms=0.291
+ts=2026-12-01T14:31:57.508Z level=warn msg=decision request_id=d7b45250-d6fd-47c0-90b0-23c0d9b5795f host=www.example.com method=GET path=/admin/users client_ip=172.21.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.062
+ts=2026-12-01T14:31:57.537Z level=warn msg=decision request_id=06b3ee12-c26d-49b1-b8a0-07ce4dc9d318 host=www.example.com method=POST path=/ client_ip=172.21.0.1 action=deny enforced=true rule=default reason=default duration_ms=0.034
 ```
 
 The allowed request has no event, because [`log.decisions`](../reference/configuration.md#log-decisions) logs only the denials by default. The `client_ip` field holds the gateway address of the Docker network, through which `curl` reaches Envoy. By default, tessera takes the client address from the connection to Envoy: [Set the client address](./client-address.md) shows how to read it behind proxies.
@@ -271,9 +290,9 @@ curl -s http://127.0.0.1:9090/metrics | grep '^tessera_decisions_total'
 tessera_decisions_total{action="allow",enforced="true",reason="rule",rule="public-site"} 1
 tessera_decisions_total{action="deny",enforced="true",reason="default",rule="default"} 1
 tessera_decisions_total{action="deny",enforced="true",reason="error",rule="admin"} 0
-tessera_decisions_total{action="deny",enforced="true",reason="error",rule="blocked-networks"} 0
+tessera_decisions_total{action="deny",enforced="true",reason="error",rule="ai-crawlers"} 0
 tessera_decisions_total{action="deny",enforced="true",reason="rule",rule="admin"} 1
-tessera_decisions_total{action="deny",enforced="true",reason="rule",rule="blocked-networks"} 0
+tessera_decisions_total{action="deny",enforced="true",reason="rule",rule="ai-crawlers"} 1
 ```
 
 Each rule and the default action have their series from the start, at zero until a request counts in them.
@@ -289,7 +308,7 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/
 
 ```text
 HTTP/1.1 403 Forbidden
-date: Mon, 30 Nov 2026 15:07:39 GMT
+date: Tue, 01 Dec 2026 14:32:07 GMT
 server: envoy
 content-length: 0
 ```

@@ -1,21 +1,33 @@
 # yaml-language-server: $schema=../public/config.schema.json
+enrichment:
+  user_agent: {}
+
+sets:
+  office:
+    type: cidr
+    values:
+      - 203.0.113.0/24
+      - 2001:db8:cafe::/48
+
 policy:
   default_action: deny
   rules:
-    - name: blocked-networks
-      description: Networks blocked during an incident.
+    - name: ai-crawlers
+      description: AI crawlers stay out of the site.
       action: deny
-      when: client.ip.inCidr("198.51.100.0/24")
+      when: ua.is_bot && ua.bot.name in ["OpenAI GPT", "Claude Bot", "CCBot", "Perplexity Bot"]
+      response:
+        status: 403
+        body: No AI crawlers, please.
 
     - name: admin
-      description: The admin pages, hidden from everyone.
+      description: The admin pages, from the office only.
       action: deny
-      when: request.path.startsWith("/admin")
+      when: request.path.startsWith("/admin") && !sets.office.contains(client.ip)
       response:
         status: 404
-        body: Not found.
 
     - name: public-site
-      description: The public pages, read only.
+      description: The public site, read only.
       action: allow
       when: request.host == "www.example.com" && request.method in ["GET", "HEAD"]

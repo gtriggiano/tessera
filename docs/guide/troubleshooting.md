@@ -92,15 +92,17 @@ When there is no event, check that tessera is ready on its admin listener, with 
 **Confirm.** Describe the request to `tessera eval`: it shows the rule that decides. Here, the policy of the [Quickstart](./quickstart.md#write-a-policy) has `policy.mode: audit`, and the decision says that the denial is not enforced:
 
 ```sh
-tessera eval --config config.yaml --ip 203.0.113.7 --host www.example.com --path /admin/users
+tessera eval --config config.yaml --ip 192.0.2.10 --host www.example.com --path /admin/users
 ```
 
 ```text
-client.ip     203.0.113.7
+client.ip     192.0.2.10
 request.path  "/admin/users"
+ua.bot.name   ""
+ua.is_bot     false
 
-blocked-networks  false         Networks blocked during an incident.
-admin             true -> deny  The admin pages, hidden from everyone.
+ai-crawlers  false         AI crawlers stay out of the site.
+admin        true -> deny  The admin pages, from the office only.
 
 decision: deny (rule admin, reason rule), not enforced: policy.mode is audit
 response: status 404
@@ -170,8 +172,8 @@ Check the expiry of the certificate of tessera with `tessera_tls_certificate_not
 **Likely cause.** The condition of a `deny` rule could not be evaluated, so the rule denied. The `error` field gives the cause:
 
 ```text
-ts=2026-11-30T15:34:48.730Z level=warn msg=evaluation_error rule=blocked-networks cause=client_ip_missing count=1
-ts=2026-11-30T15:34:48.730Z level=warn msg=decision request_id=3b8d7732-0c30-4806-a32e-9f9583e0e24c host=www.example.com method=GET path=/ client_ip="" action=deny enforced=true rule=blocked-networks reason=error error=client_ip_missing duration_ms=0.024
+ts=2026-12-01T14:34:03.753Z level=warn msg=evaluation_error rule=admin cause=client_ip_missing count=1
+ts=2026-12-01T14:34:03.744Z level=warn msg=decision request_id=d6b63fd4-1f92-40c6-8ca3-daaf36c1b0a1 host=www.example.com method=GET path=/admin/users client_ip="" action=deny enforced=true rule=admin reason=error error=client_ip_missing duration_ms=1.61
 ```
 
 An `allow` rule whose condition fails does not match either, and the [`evaluation_error`](../reference/logs.md#evaluation-error) event reports it too.
@@ -179,16 +181,20 @@ An `allow` rule whose condition fails does not match either, and the [`evaluatio
 **Confirm.** Describe the same request to `tessera eval`, here with the policy of the [Quickstart](./quickstart.md#write-a-policy). Without `--ip`, the request has no client address:
 
 ```sh
-tessera eval --config config.yaml --host www.example.com --path /
+tessera eval --config config.yaml --host www.example.com --path /admin/users
 ```
 
 ```text
-client.ip  missing
+client.ip     missing
+request.path  "/admin/users"
+ua.bot.name   ""
+ua.is_bot     false
 
-blocked-networks  indeterminate: client_ip_missing -> deny  Networks blocked during an incident.
+ai-crawlers  false                                     AI crawlers stay out of the site.
+admin        indeterminate: client_ip_missing -> deny  The admin pages, from the office only.
 
-decision: deny (rule blocked-networks, reason error: client_ip_missing)
-response: status 403
+decision: deny (rule admin, reason error: client_ip_missing)
+response: status 404
 ```
 
 **Fix.** It depends on the cause ([Indeterminate conditions](../reference/expressions.md#indeterminate-conditions)):
