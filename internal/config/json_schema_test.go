@@ -74,6 +74,9 @@ type jsonSchemaNote struct {
 	// the two is required. The schema states neither this rule, which
 	// involves two keys, nor a default.
 	requiredUnless string
+	// absent marks a key that is absent unless the file writes it, without a
+	// default: the schema states none.
+	absent bool
 	// names is the pattern of the names of a mapping of names or of
 	// expressions.
 	names string
@@ -94,6 +97,11 @@ var jsonSchemaNotes = map[string]jsonSchemaNote{
 	"server.max_connection_age":     {doc: "The age at which a connection from Envoy is closed gracefully, so that the load spreads across replicas. 0s sets no limit."},
 	"server.drain_delay":            {doc: "At shutdown, the time between reporting not ready and closing the connections."},
 	"server.shutdown_timeout":       {doc: "At shutdown, the longest time to finish the calls in progress. Positive."},
+	"server.tls":                    {doc: "The TLS of the gRPC listener, with the files of its certificate and key, read at startup and checked again at each new connection. Absent by default: the listener speaks cleartext HTTP/2."},
+	"server.tls.cert_file":          {doc: "The file of the certificate of the listener, in PEM: the certificate first, then the intermediate certificates. Relative to the configuration file when it is not absolute. At most 1 MiB.", required: true},
+	"server.tls.key_file":           {doc: "The file of the private key of the certificate, in PEM, not encrypted. Relative to the configuration file when it is not absolute. At most 1 MiB.", required: true},
+	"server.tls.client_ca_file":     {doc: "The file of the certificate authorities, in PEM, that sign the client certificates: with it, a client must present a certificate that one of them signs. Absent by default: no client certificate is asked. Relative to the configuration file when it is not absolute. At most 1 MiB.", absent: true},
+	"server.tls.min_version":        {doc: "The lowest version of TLS that the listener accepts, as a string in quotes.", enum: []string{TLSVersion12, TLSVersion13}},
 
 	"admin":        {doc: "The listener of the health checks and the metrics."},
 	"admin.listen": {doc: "The address of the admin listener, as host:port. It must not share its address and port with server.listen.", pattern: jsonSchemaPortPattern},
@@ -362,7 +370,7 @@ func (b *jsonSchemaBuilder) field(t reflect.Type, path string, note jsonSchemaNo
 	default:
 		b.t.Fatalf("%s: no JSON Schema for the Go type %s", path, t)
 	}
-	if note.required || note.requiredWhen != (condition{}) || note.inherited != "" || note.requiredUnless != "" {
+	if note.required || note.requiredWhen != (condition{}) || note.inherited != "" || note.requiredUnless != "" || note.absent {
 		return out
 	}
 	return append(out, jsonMember{"default", jsonSchemaLiteral(b.t, path, v)})
@@ -670,6 +678,11 @@ server:
   max_connection_age: 30m
   drain_delay: 0s
   shutdown_timeout: 1m30s
+  tls:
+    cert_file: /etc/tessera/tls/tls.crt
+    key_file: tls.key
+    client_ca_file: ca.crt
+    min_version: "1.2"
 admin:
   listen: "[::1]:9102"
 log:
@@ -826,6 +839,10 @@ func TestJSONSchemaRejectsInvalidConfigurations(t *testing.T) {
 		"set refresh":                  "policy: {default_action: deny}\nsets: {office: {type: cidr, file: o.txt, refresh: 10}}\n",
 		"set max entries":              "policy: {default_action: deny}\nsets: {office: {type: cidr, file: o.txt, max_entries: 0}}\n",
 		"unknown key":                  "policy: {default_action: deny}\nserver:\n  lisen: :9001\n",
+		"TLS without a key":            "policy: {default_action: deny}\nserver: {tls: {cert_file: tls.crt}}\n",
+		"unknown TLS key":              "policy: {default_action: deny}\nserver: {tls: {cert_file: tls.crt, key_file: tls.key, ca_file: ca.crt}}\n",
+		"TLS version":                  "policy: {default_action: deny}\nserver: {tls: {cert_file: tls.crt, key_file: tls.key, min_version: \"1.1\"}}\n",
+		"TLS version without quotes":   "policy: {default_action: deny}\nserver: {tls: {cert_file: tls.crt, key_file: tls.key, min_version: 1.3}}\n",
 		"unknown value":                "policy: {default_action: maybe}\n",
 		"unknown log level":            "policy: {default_action: deny}\nlog: {level: trace}\n",
 		"number for a duration":        "policy: {default_action: deny}\nserver: {drain_delay: 5}\n",

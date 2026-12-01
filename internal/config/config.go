@@ -67,7 +67,34 @@ type Server struct {
 	MaxConnectionAge     time.Duration `yaml:"max_connection_age"`
 	DrainDelay           time.Duration `yaml:"drain_delay"`
 	ShutdownTimeout      time.Duration `yaml:"shutdown_timeout"`
+	// TLS is nil when the file does not write it: the listener then speaks
+	// cleartext HTTP/2; config print leaves it out.
+	TLS *TLS `yaml:"tls,omitempty"`
 }
+
+// TLS is the TLS of the gRPC listener: the files of its certificate, of its
+// private key and, to require a client certificate, of the certificate
+// authorities that sign it, and the lowest version of TLS. Load makes a
+// relative path absolute. The files are read by serve and config validate,
+// not by Load.
+type TLS struct {
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+	// ClientCAFile is empty when the file does not write it: the listener
+	// then asks for no client certificate.
+	ClientCAFile string `yaml:"client_ca_file,omitempty"`
+	MinVersion   string `yaml:"min_version"`
+}
+
+func (t *TLS) setDefaults() {
+	t.MinVersion = TLSVersion12
+}
+
+// The values of server.tls.min_version.
+const (
+	TLSVersion12 = "1.2"
+	TLSVersion13 = "1.3"
+)
 
 // Admin is the listener of the health checks and the metrics.
 type Admin struct {

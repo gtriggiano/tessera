@@ -65,7 +65,7 @@ func labels(m *dto.Metric) map[string]string {
 }
 
 func TestInfoGauges(t *testing.T) {
-	families := gather(t, New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100)))
+	families := gather(t, New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true))
 	for _, tc := range []struct {
 		name   string
 		labels map[string]string
@@ -100,7 +100,7 @@ func TestInfoGauges(t *testing.T) {
 }
 
 func TestConnectionRefused(t *testing.T) {
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
 	value := func() float64 {
 		f := gather(t, m)["tessera_grpc_connections_refused_total"]
 		if f.GetType() != dto.MetricType_COUNTER || len(f.GetMetric()) != 1 || len(f.GetMetric()[0].GetLabel()) != 0 {
@@ -120,7 +120,7 @@ func TestConnectionRefused(t *testing.T) {
 
 func TestHandlerServesTheTextFormat(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100)).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
 		t.Fatalf("status %d, content type %q", rec.Code, rec.Header().Get("Content-Type"))
@@ -155,7 +155,7 @@ func TestDecisionSeries(t *testing.T) {
 	for _, audit := range []bool{false, true} {
 		p := testPolicy
 		p.Audit = audit
-		m := New(testBuild, testHash, p, testSets, testDatabases, useragent.New(100))
+		m := New(testBuild, testHash, p, testSets, testDatabases, useragent.New(100), true)
 		before := series(t, m)
 		enforced := "true"
 		if audit {
@@ -267,7 +267,7 @@ func value(t *testing.T, m *Metrics, name string, labels map[string]string) floa
 // of refreshes, with every result of tessera_set_refreshes_total, and a set
 // of values has none. Recording a check adds no series.
 func TestSetSeries(t *testing.T) {
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
 	before := series(t, m)
 	for _, d := range testSets {
 		labels := `set="` + d.Name + `",source="` + string(d.Source) + `",type="` + string(d.Type) + `"`
@@ -351,7 +351,7 @@ func TestSetSeries(t *testing.T) {
 // of tessera_enrichment_database_refreshes_total; a database that is not
 // configured has none. Recording a check adds no series.
 func TestDatabaseSeries(t *testing.T) {
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
 	before := series(t, m)
 	for _, line := range []string{
 		`tessera_enrichment_database_build_timestamp_seconds{database="geo"}`,
@@ -410,7 +410,7 @@ func TestDatabaseSeries(t *testing.T) {
 // header removed because its expression failed or gave an invalid value
 // counts, and one removed by an empty value does not.
 func TestUpstreamHeaderSeries(t *testing.T) {
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
 	before := series(t, m)
 	var headerSeries []string
 	for _, line := range before {
@@ -465,7 +465,7 @@ func TestUpstreamHeaderSeries(t *testing.T) {
 	// A policy without upstream headers has no series.
 	plain := testPolicy
 	plain.UpstreamHeaders = nil
-	if slices.ContainsFunc(series(t, New(testBuild, testHash, plain, testSets, testDatabases, useragent.New(100))), func(s string) bool {
+	if slices.ContainsFunc(series(t, New(testBuild, testHash, plain, testSets, testDatabases, useragent.New(100), true)), func(s string) bool {
 		return strings.HasPrefix(s, "tessera_upstream_header_errors_total")
 	}) {
 		t.Error("series without upstream headers")
@@ -477,7 +477,7 @@ func TestUpstreamHeaderSeries(t *testing.T) {
 // a configuration without the analysis, have none.
 func TestUserAgentCacheSeries(t *testing.T) {
 	ua := useragent.New(100)
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, ua)
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, ua, true)
 	want := []string{
 		`tessera_enrichment_user_agent_cache_entries`,
 		`tessera_enrichment_user_agent_cache_lookups_total{result="hit"}`,
@@ -513,8 +513,37 @@ func TestUserAgentCacheSeries(t *testing.T) {
 		}
 	}
 	for _, none := range []*useragent.Analyzer{useragent.New(0), nil} {
-		if s := got(New(testBuild, testHash, testPolicy, testSets, testDatabases, none)); len(s) != 0 {
+		if s := got(New(testBuild, testHash, testPolicy, testSets, testDatabases, none, true)); len(s) != 0 {
 			t.Errorf("series without a cache: %v", s)
 		}
+	}
+}
+
+// With TLS, the metrics of the certificate and of the handshakes have their
+// series from the start, at zero; without it, they do not exist, and
+// recording does nothing.
+func TestTLSSeries(t *testing.T) {
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
+	for _, name := range []string{"tessera_tls_certificate_not_after_timestamp_seconds", "tessera_tls_handshake_errors_total"} {
+		if got := value(t, m, name, map[string]string{}); got != 0 {
+			t.Errorf("%s at startup = %v, want 0", name, got)
+		}
+	}
+	notAfter := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	m.CertificateLoaded(notAfter)
+	m.HandshakeFailed()
+	m.HandshakeFailed()
+	if got := value(t, m, "tessera_tls_certificate_not_after_timestamp_seconds", map[string]string{}); got != float64(notAfter.Unix()) {
+		t.Errorf("not after = %v, want %v", got, notAfter.Unix())
+	}
+	if got := value(t, m, "tessera_tls_handshake_errors_total", map[string]string{}); got != 2 {
+		t.Errorf("handshake errors = %v, want 2", got)
+	}
+
+	plain := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), false)
+	plain.CertificateLoaded(notAfter)
+	plain.HandshakeFailed()
+	if slices.ContainsFunc(series(t, plain), func(s string) bool { return strings.HasPrefix(s, "tessera_tls_") }) {
+		t.Error("TLS series without TLS")
 	}
 }

@@ -62,22 +62,27 @@ type Metrics struct {
 	dbRefreshes   *prometheus.CounterVec
 	dbLastSuccess *prometheus.GaugeVec
 	dbDuration    *prometheus.HistogramVec
+
+	tls        bool // server.tls is configured
+	notAfter   prometheus.Gauge
+	handshakes prometheus.Counter
 }
 
 // New returns the metrics of a process built as build, whose configuration
 // has the hash configHash, the hexadecimal SHA-256 of the output of tessera
 // config print, the policy p, the sets declared, the databases of the kinds
-// databases and the analysis of the user-agent header userAgent, nil when it
-// is not configured. It registers the Go and process collectors too.
+// databases, the analysis of the user-agent header userAgent, nil when it is
+// not configured, and TLS on the gRPC listener when tls is true. It registers
+// the Go and process collectors too.
 //
-// Every series that p, its upstream headers included, declared, databases
-// and userAgent can produce exists from the start, at zero: label values come
-// from the configuration and fixed sets only, so the number of series
+// Every series that p, its upstream headers included, declared, databases,
+// userAgent and tls can produce exists from the start, at zero: label values
+// come from the configuration and fixed sets only, so the number of series
 // depends on the configuration alone. The metrics of the cache of the
 // user-agent analysis, which exist only when it has a cache, are read from
 // it at each scrape. The custom metrics of p are not here: Register adds
 // their collector.
-func New(build BuildInfo, configHash string, p engine.Policy, declared []sets.Declaration, databases []enrichment.Kind, userAgent *useragent.Analyzer) *Metrics {
+func New(build BuildInfo, configHash string, p engine.Policy, declared []sets.Declaration, databases []enrichment.Kind, userAgent *useragent.Analyzer, tls bool) *Metrics {
 	reg := prometheus.NewRegistry()
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace:   namespace,
@@ -181,6 +186,17 @@ func New(build BuildInfo, configHash string, p engine.Policy, declared []sets.De
 			Help:      "The time of a check of the file of a database, the load at startup included, by database.",
 			Buckets:   RefreshBuckets,
 		}, []string{"database"}),
+		tls: tls,
+		notAfter: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: namespace,
+			Name:      "tls_certificate_not_after_timestamp_seconds",
+			Help:      "The end of the validity of the certificate of the gRPC listener in use, in seconds since the Unix epoch.",
+		}),
+		handshakes: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "tls_handshake_errors_total",
+			Help:      "TLS handshakes that failed on the gRPC listener.",
+		}),
 	}
 	auditMode := prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: namespace,
@@ -261,6 +277,9 @@ func New(build BuildInfo, configHash string, p engine.Policy, declared []sets.De
 	)
 	if userAgent.CacheEntries() > 0 {
 		reg.MustRegister(userAgentCache{userAgent})
+	}
+	if tls {
+		reg.MustRegister(m.notAfter, m.handshakes)
 	}
 	m.handler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 	return m
@@ -378,6 +397,23 @@ func (m *Metrics) DatabaseBuilt(k enrichment.Kind, built time.Time) {
 		return
 	}
 	m.dbBuild.WithLabelValues(string(k)).Set(float64(built.Unix()))
+}
+
+// CertificateLoaded records the certificate of the gRPC listener that is in
+// use from now on, by the end of its validity. It records nothing without
+// TLS.
+func (m *Metrics) CertificateLoaded(notAfter time.Time) {
+	if m.tls {
+		m.notAfter.Set(float64(notAfter.Unix()))
+	}
+}
+
+// HandshakeFailed counts a TLS handshake that failed on the gRPC listener. It
+// counts nothing without TLS.
+func (m *Metrics) HandshakeFailed() {
+	if m.tls {
+		m.handshakes.Inc()
+	}
 }
 
 // Register adds c to the registry: the collector of the custom metrics,

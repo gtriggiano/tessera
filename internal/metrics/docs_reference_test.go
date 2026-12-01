@@ -84,7 +84,7 @@ func described(t *testing.T, m *Metrics) []string {
 // comparison.
 func exportedFamilies(t *testing.T) map[string]family {
 	t.Helper()
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
 	withCustomMetrics(t, m)
 	got := map[string]family{}
 	for name, f := range gather(t, m) {
@@ -119,7 +119,7 @@ func exportedFamilies(t *testing.T) map[string]family {
 // metrics: no metric of tessera's own starts with it, with or without custom
 // metrics, and the custom metrics are the only ones that do.
 func TestCustomMetricPrefix(t *testing.T) {
-	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100))
+	m := New(testBuild, testHash, testPolicy, testSets, testDatabases, useragent.New(100), true)
 	for _, name := range described(t, m) {
 		if strings.HasPrefix(name, config.CustomMetricPrefix) {
 			t.Errorf("%s starts with %s, which is reserved for the custom metrics", name, config.CustomMetricPrefix)

@@ -13,6 +13,8 @@ The page also describes the [custom metrics](#custom-metrics) that the configura
 | [`tessera_build_info`](#tessera-build-info) | gauge | `version`, `revision`, `go_version` |
 | [`tessera_config_info`](#tessera-config-info) | gauge | `hash` |
 | [`tessera_grpc_connections_refused_total`](#tessera-grpc-connections-refused-total) | counter | none |
+| [`tessera_tls_certificate_not_after_timestamp_seconds`](#tessera-tls-certificate-not-after-timestamp-seconds) | gauge | none |
+| [`tessera_tls_handshake_errors_total`](#tessera-tls-handshake-errors-total) | counter | none |
 | [`tessera_decisions_total`](#tessera-decisions-total) | counter | `action`, `enforced`, `rule`, `reason` |
 | [`tessera_decision_duration_seconds`](#tessera-decision-duration-seconds) | histogram | `action` |
 | [`tessera_audit_matches_total`](#tessera-audit-matches-total) | counter | `rule` |
@@ -76,6 +78,41 @@ tessera_config_info{hash="66a168e11ca8bdba0135ae646185cab69b3492ea9cb88b4c163b11
 **Labels:** none
 
 The connections to the gRPC listener that tessera closed as soon as it accepted them, because [`server.max_connections`](./configuration.md#server-max-connections) connections were already open. A value that grows means that Envoy needs more connections than the limit allows: raise it, or add replicas. tessera writes no log event for a refused connection.
+
+The two metrics of TLS exist from startup when the configuration has [`server.tls`](./configuration.md#server-tls), and not otherwise.
+
+### `tessera_tls_certificate_not_after_timestamp_seconds`
+
+**Type:** gauge\
+**Labels:** none
+
+The expiry of the certificate in use on the gRPC listener, in seconds since the Unix epoch: the time of `not_after` in [`certificate_loaded`](./logs.md#certificate-loaded). It changes when a new connection gets a new certificate (see [`server.tls`](./configuration.md#server-tls)). `tessera_tls_certificate_not_after_timestamp_seconds - time()` is the time left before the certificate expires: alert on it to renew the certificate in time.
+
+```text
+tessera_tls_certificate_not_after_timestamp_seconds 1.8e+09
+```
+
+### `tessera_tls_handshake_errors_total`
+
+**Type:** counter\
+**Labels:** none
+
+The TLS handshakes that failed on the gRPC listener. A handshake fails when the client:
+
+- speaks HTTP/2 without TLS;
+- offers no version of TLS from [`server.tls.min_version`](./configuration.md#server-tls-min-version) up;
+- presents no client certificate, or one that the authorities of [`server.tls.client_ca_file`](./configuration.md#server-tls-client-ca-file) do not verify, when the configuration has the key;
+- refuses the certificate of tessera, as Envoy does when it does not trust its authority or its name;
+- does not offer the ALPN protocol `h2`;
+- does not complete its handshake within 5 seconds.
+
+tessera does not count:
+
+- a connection on which the client sends nothing, such as a TCP health check;
+- a handshake that fails once the shutdown has started to close the gRPC listener, at the end of [`server.drain_delay`](./configuration.md#server-drain-delay);
+- a connection that [`server.max_connections`](./configuration.md#server-max-connections) refuses, which never starts its handshake: [`tessera_grpc_connections_refused_total`](#tessera-grpc-connections-refused-total) counts it.
+
+tessera writes no log event for a failed handshake. A value that grows means that Envoy, or another client, cannot connect: see [Troubleshooting](../guide/troubleshooting.md#envoy-cannot-complete-the-tls-handshake).
 
 ## Decisions
 

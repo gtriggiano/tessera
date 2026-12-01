@@ -66,7 +66,12 @@ log:
 
 ### Relative paths
 
-A relative path is relative to the directory of the configuration file, not to the working directory. The paths are the socket in [`server.listen`](#server-listen), the database files, [`enrichment.geo.database`](#enrichment-geo-database) and [`enrichment.asn.database`](#enrichment-asn-database), and the set files, [`sets.<name>.file`](#sets-name-file).
+A relative path is relative to the directory of the configuration file, not to the working directory. The paths are:
+
+- the socket in [`server.listen`](#server-listen);
+- the files of the listener's TLS, [`server.tls.cert_file`](#server-tls-cert-file), [`server.tls.key_file`](#server-tls-key-file) and [`server.tls.client_ca_file`](#server-tls-client-ca-file);
+- the database files, [`enrichment.geo.database`](#enrichment-geo-database) and [`enrichment.asn.database`](#enrichment-asn-database);
+- the set files, [`sets.<name>.file`](#sets-name-file).
 
 ### Error messages
 
@@ -100,6 +105,11 @@ The gRPC listener for Envoy. The [gRPC API reference](./grpc-api.md) describes w
 | [`server.max_connection_age`](#server-max-connection-age) | duration | `0s` | zero or positive |
 | [`server.drain_delay`](#server-drain-delay) | duration | `5s` | zero or positive |
 | [`server.shutdown_timeout`](#server-shutdown-timeout) | duration | `20s` | positive |
+| [`server.tls`](#server-tls) | mapping | none |  |
+| [`server.tls.cert_file`](#server-tls-cert-file) | string | required | nonempty; a path |
+| [`server.tls.key_file`](#server-tls-key-file) | string | required | nonempty; a path |
+| [`server.tls.client_ca_file`](#server-tls-client-ca-file) | string | none | nonempty; a path |
+| [`server.tls.min_version`](#server-tls-min-version) | string | `"1.2"` | `"1.2"`, `"1.3"` |
 
 ### `server.listen`
 
@@ -114,7 +124,7 @@ The address of the gRPC listener for Envoy.
 
 On TCP, the address must not compete for a socket with [`admin.listen`](#admin-listen): the two are an error when their ports are equal and their hosts are equal, either host is empty or unspecified (`0.0.0.0`, `::`), or both hosts are loopback (`localhost`, `127.0.0.1`, `::1`).
 
-The default, `:9001`, listens on every interface. The listener has no authentication and no TLS: let only Envoy reach it (see [The listener](./grpc-api.md#the-listener)).
+The default, `:9001`, listens on every interface. Without [`server.tls`](#server-tls), the listener has no TLS and no authentication: let only Envoy reach it (see [The listener](./grpc-api.md#the-listener)).
 
 ### `server.max_connections`
 
@@ -140,7 +150,7 @@ The largest number of concurrent calls on one connection from Envoy. tessera ann
 **Default:** `0s`\
 **Allowed:** zero or positive
 
-The age at which a connection from Envoy is closed gracefully, so that Envoy opens a new one and the load spreads across replicas. tessera adds a random variation of up to 10%, asks Envoy to close the connection, and lets the calls in progress on it finish. `0s` sets no limit.
+The age at which a connection from Envoy is closed gracefully, so that Envoy opens a new one and the load spreads across replicas. tessera adds a random variation of up to 10%, asks Envoy to close the connection, and lets the calls in progress on it finish. `0s` sets no limit. With [`server.tls`](#server-tls), a connection keeps its certificate while it stays open: the age also bounds how long a replaced certificate stays in use.
 
 ### `server.drain_delay`
 
@@ -157,6 +167,122 @@ At shutdown, the time between reporting not ready and closing the gRPC listener.
 **Allowed:** positive
 
 At shutdown, the longest time to finish the calls in progress, counted from the end of [`server.drain_delay`](#server-drain-delay). It bounds the admin requests in progress too. When it passes, tessera cancels what is left, closes every connection and exits with status 1.
+
+### `server.tls`
+
+**Type:** mapping\
+**Default:** none
+
+TLS on the gRPC listener. Without this block, the listener speaks cleartext HTTP/2. With it, the listener speaks TLS only: a client without TLS fails its handshake. [`server.tls.client_ca_file`](#server-tls-client-ca-file) requires a client certificate from Envoy too, which makes the TLS mutual.
+
+```yaml [config.yaml]
+server:
+  tls:
+    cert_file: /etc/tessera/tls/tls.crt
+    key_file: /etc/tessera/tls/tls.key
+    client_ca_file: /etc/tessera/tls/ca.crt
+policy:
+  default_action: deny
+```
+
+The listener offers the ALPN protocol `h2`, and accepts only a client that offers it too, as gRPC requires. It resumes no TLS session: every new connection has a full handshake. [Connect Envoy](../guide/connect-envoy.md#encrypt-the-connection-with-tls) shows the settings of Envoy.
+
+`tessera serve` reads the files when it starts, before it opens a socket, and so does `tessera config validate`. A file that cannot be read, or whose content is invalid, is a configuration error. The error names the key and its position, never the path of the file or its content:
+
+```text
+tessera: server.tls.key_file (line 4, column 15): the private key does not match the certificate
+```
+
+A certificate that has expired, or that is not valid yet, is a warning, at the position of [`server.tls.cert_file`](#server-tls-cert-file): `the certificate has expired` or `the certificate is not valid yet`. tessera starts all the same, and serves the certificate, which Envoy refuses. [`tessera config validate`](./cli.md#tessera-config-validate) prints the warning, and `tessera serve` writes it as a [`config_warning`](./logs.md#config-warning) event.
+
+tessera checks the files again in the handshake of each new connection, without a timer:
+
+- tessera compares the device, the inode, the size and the modification time of each file with those of the version in use. When none changed, the connection gets the certificate in use, and tessera reads nothing.
+- When a file changed, tessera reads the files again. Content equal to the content in use changes nothing, and tessera does not parse it. Other content is checked as at startup. Valid content replaces the content in use, atomically, for this connection and the next ones.
+- Invalid content, and a file that is missing or cannot be read, leave the certificate, the key and the client certificate authorities in use. tessera does not read a rejected version of the files again until a file changes.
+- A file modified less than 2 seconds before tessera read it can change without a new modification time, as a set file can (see [`sets.<name>.refresh`](#sets-name-refresh)). tessera reads such a version again at a new connection, at most once a second, until a read starts 2 seconds after its modification. A change written in place within these 2 seconds reaches new connections within about a second.
+- A modification time in the future, from a clock ahead on the machine that writes the files, counts as less than 2 seconds old. tessera reads such files at most once a second, until its own clock passes that time by 2 seconds.
+- One connection at a time checks the files. The connections that arrive meanwhile wait for that check, at most 1 second, then get the certificate in use. They read nothing when the files have not changed again.
+- A check lasts at most 1 second, the wait included, well within the 5 seconds that a connection has for its handshake. A read of the files that lasts longer fails the check with the problem `reading the file took too long`. The certificate in use stays, and the connection gets it. For the next second, new connections get the certificate in use at once, without a check.
+- tessera stops a read between two reads of the volume. It does not bound the description of a file, nor a read that the operating system does not return from. On a volume that does not answer, the handshakes wait for it, and their connections count in [`server.max_connections`](#server-max-connections) until it answers. A handshake that ends after its 5 seconds fails.
+
+[`certificate_loaded`](./logs.md#certificate-loaded) reports a new certificate in use, and [`certificate_load_failed`](./logs.md#certificate-load-failed) a new failure. [`tessera_tls_certificate_not_after_timestamp_seconds`](./metrics.md#tessera-tls-certificate-not-after-timestamp-seconds) has the expiry of the certificate in use. A certificate that tessera reads after the startup is used even when it has expired or is not valid yet: the metric shows its date.
+
+A connection keeps the certificate and the client certificate authorities of its handshake for as long as it is open. Envoy keeps its connections open: set [`server.max_connection_age`](#server-max-connection-age), such as `1h`, so that Envoy opens new connections, which get the files in use.
+
+Replace a file by renaming a new file over it, in the same directory, as a Kubernetes Secret volume does. A file written in place can be read while it is half written: tessera usually rejects it, and reads the file again at the next connection after the write ends. Replace the certificate and the key together. A connection between the two changes finds a key that does not match: tessera keeps the certificate in use, and writes a `certificate_load_failed` event. The second change makes tessera read the files again.
+
+### `server.tls.cert_file`
+
+**Type:** string\
+**Default:** required\
+**Allowed:** nonempty; a path
+
+The path of the certificate file of the listener, relative to the directory of the configuration file when it is not absolute. The file is a regular file, or a symbolic link to one, of at most 1 MiB. It holds the certificate of the listener in PEM, followed by the intermediate certificates that Envoy needs to verify it. tessera reads the `CERTIFICATE` blocks in order, and skips blocks of other types.
+
+The certificate names the host that Envoy checks, in its subject alternative names. tessera does not check them, nor the dates of the intermediate certificates.
+
+A file of [`server.tls`](#server-tls) that tessera cannot use gives one of these problems, at startup in the configuration error, and later in [`certificate_load_failed`](./logs.md#certificate-load-failed):
+
+| Problem | The file |
+| --- | --- |
+| `the file does not exist`, `not a regular file`, `the file cannot be opened: permission denied`, `the file cannot be opened`, `the file cannot be read` | Cannot be read. |
+| `the file is larger than 1 MiB` | Is larger than the ceiling. |
+| `reading the file took too long` | Was not read within the 1 second of a check, the wait for a check in progress included, in the handshake of a new connection. |
+| `the file has an incomplete PEM block` | Has a PEM block without its end, such as the last block of a file read while it is written. Text outside the blocks is ignored. |
+| `the file has no PEM certificate` | Has no `CERTIFICATE` block: for [`server.tls.cert_file`](#server-tls-cert-file) and [`server.tls.client_ca_file`](#server-tls-client-ca-file). |
+| `certificate <n> of the file is not a valid X.509 certificate` | Has a `CERTIFICATE` block that is not a certificate, the `<n>`th of the file, from 1. |
+
+[`server.tls.key_file`](#server-tls-key-file) lists the problems of a key.
+
+### `server.tls.key_file`
+
+**Type:** string\
+**Default:** required\
+**Allowed:** nonempty; a path
+
+The path of the private key file of the certificate, relative to the directory of the configuration file when it is not absolute. The file is a regular file, or a symbolic link to one, of at most 1 MiB. It holds the key in PEM, not encrypted, in one of these formats:
+
+- PKCS #8, a `PRIVATE KEY` block, as `openssl genpkey` writes it;
+- PKCS #1, an `RSA PRIVATE KEY` block;
+- SEC 1, an `EC PRIVATE KEY` block.
+
+tessera reads the first block of these types, and skips the others. The key is an RSA, ECDSA or Ed25519 key, the key of the certificate of [`server.tls.cert_file`](#server-tls-cert-file). Beyond the problems of a file that [`server.tls.cert_file`](#server-tls-cert-file) lists, a key gives these:
+
+| Problem | The file |
+| --- | --- |
+| `the file has no PEM private key` | Has no block of these types. |
+| `the private key is encrypted` | Holds an encrypted key, an `ENCRYPTED PRIVATE KEY` block or a block with an encryption header. |
+| `the private key is not valid` | Has a block that is not a key of its format. |
+| `the private key is of a type that TLS cannot use` | Holds a key that cannot sign, such as an X25519 key. |
+| `the private key does not match the certificate` | Holds the key of another certificate. |
+
+### `server.tls.client_ca_file`
+
+**Type:** string\
+**Default:** none\
+**Allowed:** nonempty; a path
+
+The path of a file of certificate authorities, relative to the directory of the configuration file when it is not absolute. With it, the listener requires a client certificate, and a client without one fails its handshake. The certificate must chain to an authority of the file, through the intermediate certificates that the client presents with it. It must be within its dates, and allow client authentication: an extended key usage of `clientAuth`, or none.
+
+tessera does not read the names of the client certificate. So it accepts every client certificate that an authority of the file signs, with that usage or none. Name an authority that signs only the client certificates of Envoy: one that signs certificates for other workloads lets each of them call tessera.
+
+Without the key, the listener asks for no client certificate. An empty value is an error, so that an environment variable set to the empty string cannot turn the check off.
+
+The file has the format of [`server.tls.cert_file`](#server-tls-cert-file), with its problems: certificates in PEM, at most 1 MiB in all. tessera trusts each certificate of the file as an authority, and checks the file at each new connection, as the other files of [`server.tls`](#server-tls).
+
+### `server.tls.min_version`
+
+**Type:** string\
+**Default:** `"1.2"`\
+**Allowed:** `"1.2"`, `"1.3"`
+
+The lowest version of TLS that the listener accepts. Write the value in quotes: YAML reads `1.3` without quotes as a number, which is a configuration error.
+
+- `"1.2"` is a minimum: a client that offers TLS 1.3 negotiates TLS 1.3. Envoy offers TLS 1.2 at most toward an upstream unless its configuration says otherwise, so `"1.2"` works with its defaults ([Connect Envoy](../guide/connect-envoy.md#encrypt-the-connection-with-tls)).
+- `"1.3"` refuses a client that offers TLS 1.2 at most: its handshake fails.
+
+TLS 1.2, as tessera serves it, uses only ECDHE key exchange, with AES-GCM or ChaCha20-Poly1305. tessera offers no RSA key exchange and no CBC cipher suite.
 
 ## `admin`
 

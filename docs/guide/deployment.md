@@ -15,17 +15,17 @@ Run **tessera** next to Envoy in production, and stop it without cutting the cal
 ## What an instance needs
 
 - **Its configuration file.** tessera reads it once, at startup ([Configuration file](../reference/cli.md#configuration-file)). The container image reads `/etc/tessera/config.yaml`.
-- **Its set files and databases.** The user that runs tessera must be able to read them: in the image, the user `65532` ([Container image](../reference/container-image.md#contents)).
+- **Its set files and databases**, and the files of its certificate with [`server.tls`](../reference/configuration.md#server-tls). The user that runs tessera must be able to read them: in the image, the user `65532` ([Container image](../reference/container-image.md#contents)).
 - **Memory for the databases and the sets.** tessera reads each database whole into memory, and holds two copies while it reads a new version ([`enrichment.geo.database`](../reference/configuration.md#enrichment-geo-database)). [`sets.<name>.max_entries`](../reference/configuration.md#sets-name-max-entries) bounds each set, and [`enrichment.user_agent.cache_entries`](../reference/configuration.md#enrichment-user-agent-cache-entries) the cache of the user-agent analysis.
 - **No writable disk.** tessera writes nothing to disk, so a read-only root file system works. The only exception is a Unix socket in [`server.listen`](../reference/configuration.md#server-listen), which tessera creates at startup.
 - **A reader for standard output.** tessera writes its [log events](../reference/logs.md) there, one per line. An error found before tessera has read its configuration, its sets and its databases goes to standard error instead ([Output](../reference/cli.md#output)).
 
 ## Expose each port to its clients only
 
-tessera has two listeners, and neither has authentication or TLS:
+tessera has two listeners:
 
-- The gRPC listener, at [`server.listen`](../reference/configuration.md#server-listen), port `9001` by default, answers Envoy. Let only Envoy reach it. When Envoy runs on the same host, a Unix socket keeps it off the network.
-- The admin listener, at [`admin.listen`](../reference/configuration.md#admin-listen), port `9090` by default, serves the probes and the metrics. Let only your orchestrator and Prometheus reach it.
+- The gRPC listener, at [`server.listen`](../reference/configuration.md#server-listen), port `9001` by default, answers Envoy. Let only Envoy reach it. When Envoy runs on the same host, a Unix socket keeps it off the network. By default, it has no TLS and no authentication. With [`server.tls`](../reference/configuration.md#server-tls), it speaks TLS, and with [`server.tls.client_ca_file`](../reference/configuration.md#server-tls-client-ca-file) it accepts only a client with a certificate that your authority signs ([Encrypt the connection with TLS](./connect-envoy.md#encrypt-the-connection-with-tls)).
+- The admin listener, at [`admin.listen`](../reference/configuration.md#admin-listen), port `9090` by default, serves the probes and the metrics. It has no TLS and no authentication. Let only your orchestrator and Prometheus reach it.
 
 ::: danger Both listeners default to every interface
 `:9001` and `:9090` listen on every address of the host or the container. Publish neither port to the internet. In Docker, publish the admin port on a private or loopback address, and do not publish the gRPC port when Envoy reaches tessera on a container network.
@@ -38,7 +38,7 @@ The admin listener answers two probes ([Admin endpoints](../reference/admin-endp
 - `/livez` answers 200 for as long as the process runs. Use it for liveness.
 - `/readyz` answers 200 once both listeners are open, and 503 from the start of a shutdown. Use it for readiness.
 
-There is no startup period to wait for. tessera loads every set and every database before it opens its listeners, and exits with status 2 when one cannot be loaded. A probe never sees an instance that is open but not ready. Envoy can use the [gRPC health service](../reference/grpc-api.md#health-service), which reports the same state.
+There is no startup period to wait for. tessera loads every set, every database and its certificate before it opens its listeners, and exits with status 2 when one cannot be loaded. A probe never sees an instance that is open but not ready. Envoy can use the [gRPC health service](../reference/grpc-api.md#health-service), which reports the same state.
 
 The image has no shell, so a probe cannot run a command in it: use HTTP probes. A fragment of a Kubernetes Deployment, with the probes and the grace period:
 
@@ -97,7 +97,85 @@ tessera reads its configuration file once, at startup. To apply a change, restar
 
 [`tessera_config_info`](../reference/metrics.md#tessera-config-info) shows which configuration each instance runs, as a hash that you can compute from the file.
 
-Sets and databases do not need a restart. tessera checks their files in the background, and uses new valid content at once ([Use sets](./sets.md#update-the-file-of-a-set), [Enrich requests](./enrichments.md#keep-the-databases-up-to-date)).
+Sets and databases do not need a restart. tessera checks their files in the background, and uses new valid content at once ([Use sets](./sets.md#update-the-file-of-a-set), [Enrich requests](./enrichments.md#keep-the-databases-up-to-date)). Nor does the certificate of the gRPC listener ([Rotate the certificate](#rotate-the-certificate)).
+
+## Rotate the certificate
+
+With [`server.tls`](../reference/configuration.md#server-tls), tessera checks the files of its certificate in the handshake of each new connection, and uses new valid files without a restart. Invalid files leave the certificate in use. A connection keeps the certificate of its handshake: set [`server.max_connection_age`](../reference/configuration.md#server-max-connection-age) so that Envoy opens new connections, which get the new certificate.
+
+On Kubernetes, cert-manager can issue the certificate of tessera into a Secret, and renew it before it expires. It writes the certificate in `tls.crt`, and its key in `tls.key`:
+
+```yaml [certificate.yaml]
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: tessera
+spec:
+  secretName: tessera-tls
+  duration: 2160h
+  renewBefore: 720h
+  dnsNames:
+    - tessera.example.com
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages:
+    - digital signature
+    - server auth
+  issuerRef:
+    name: internal-ca
+    kind: Issuer
+```
+
+Mount the Secret as a volume. The kubelet replaces its files together when the Secret changes, and tessera reads them at the next new connection. Mount the certificate of the authority that signs the client certificates of Envoy too, here from a Secret `envoy-client-ca`:
+
+```yaml [deployment.yaml]
+spec:
+  template:
+    spec:
+      containers:
+        - name: tessera
+          image: ghcr.io/gtriggiano/tessera:{{VERSION}}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/tessera/tls
+              readOnly: true
+            - name: envoy-ca
+              mountPath: /etc/tessera/envoy-ca
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: tessera-tls
+        - name: envoy-ca
+          secret:
+            secretName: envoy-client-ca
+```
+
+```yaml [config.yaml]
+server:
+  max_connection_age: 1h
+  tls:
+    cert_file: /etc/tessera/tls/tls.crt
+    key_file: /etc/tessera/tls/tls.key
+    client_ca_file: /etc/tessera/envoy-ca/ca.crt
+```
+
+- The files of a Secret volume are readable by every user by default, `65532` included. With another `defaultMode`, such as `0440`, give the pod `fsGroup: 65532`.
+- tessera accepts every client certificate that the authority of `client_ca_file` signs ([`server.tls.client_ca_file`](../reference/configuration.md#server-tls-client-ca-file)). Name an authority that signs only the client certificates of Envoy, not the `ca.crt` of a shared issuer. cert-manager issues certificates without an extended key usage by default, which tessera accepts as client certificates: every workload with a certificate of that issuer could call tessera.
+- Envoy needs a client certificate of its own, with the usage `client auth`, from the authority of `client_ca_file`. cert-manager can issue it with an issuer of that authority.
+
+::: warning A file mounted with subPath does not change
+The kubelet never updates a file of a Secret that a `volumeMount` with `subPath` mounts. Mount the whole Secret in a directory, as above.
+:::
+
+Outside Kubernetes, replace each file by renaming a new file over it, in the same directory, and replace the certificate and the key together. After a renewal, the next new connection writes a [`certificate_loaded`](../reference/logs.md#certificate-loaded) event with the new expiry:
+
+```text
+ts=2026-12-01T12:52:54.620Z level=info msg=certificate_loaded not_after=2027-03-31T12:52:52Z duration_ms=0.981
+```
+
+[`tessera_tls_certificate_not_after_timestamp_seconds`](../reference/metrics.md#tessera-tls-certificate-not-after-timestamp-seconds) has the same time: alert on it before the certificate expires ([Monitor with Prometheus](./monitoring.md#alerts)).
 
 ## Run several instances
 
@@ -114,7 +192,7 @@ Deploy a new policy in audit mode first. With [`policy.mode: audit`](../referenc
 ## Security checklist
 
 - Envoy denies a request when it gets no decision: [`failure_mode_allow: false`](./connect-envoy.md#deny-when-tessera-does-not-answer).
-- Only Envoy reaches the gRPC listener ([The listener](../reference/grpc-api.md#the-listener)).
+- Only Envoy reaches the gRPC listener ([The listener](../reference/grpc-api.md#the-listener)). On a network that others share, the listener requires TLS with a client certificate ([Encrypt the connection with TLS](./connect-envoy.md#encrypt-the-connection-with-tls)).
 - Only your probes and Prometheus reach the admin listener ([Admin endpoints](../reference/admin-endpoints.md)).
 - tessera reads the client address from a source that you trust ([Set the client address](./client-address.md)).
 - Envoy normalizes the path, and rejects header names with underscores ([Normalize the path](./connect-envoy.md#normalize-the-path), [Reject header names with underscores](./connect-envoy.md#reject-header-names-with-underscores)).

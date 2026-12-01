@@ -12,7 +12,7 @@
 
 Envoy asks it about each HTTP request through the `ext_authz` filter, and tessera allows or denies the request with ordered rules declared in one YAML file. A rule reads who sends the request (address, network, location, client software) and what it asks for (host, method, path, headers).
 
-tessera is a single Go binary, with a gRPC listener for Envoy and a separate admin listener for health checks and Prometheus metrics.
+tessera is a single Go binary, with a gRPC listener for Envoy and a separate admin listener for health checks and Prometheus metrics. The gRPC listener can speak TLS, and require a client certificate.
 
 ## Features
 

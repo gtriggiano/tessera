@@ -87,12 +87,7 @@ func (c *Config) validatePolicy() error {
 		at := c.nodes[p]
 		c.warnings = append(c.warnings, Warning{Path: p, Line: at.line, Column: at.column, Problem: "the enrichment is not used by any rule, upstream header, decision field or custom metric"})
 	}
-	slices.SortStableFunc(c.warnings, func(a, b Warning) int {
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		return a.Column - b.Column
-	})
+	sortWarnings(c.warnings)
 	return nil
 }
 

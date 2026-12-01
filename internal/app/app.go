@@ -4,21 +4,22 @@
 //
 // # Startup
 //
-// The sets and the databases are loaded before Run, by LoadSets and
-// LoadDatabases: an invalid one is a configuration error. Run builds the
+// The sets, the databases and, with server.tls, the certificate of the gRPC
+// listener are loaded before Run, by LoadSets, LoadDatabases and
+// LoadCertificate: an invalid one is a configuration error. Run builds the
 // analysis of the user-agent header, with its cache, the engine on them and
 // the metrics, with metrics.custom the custom metrics and their workers,
 // logs starting, a config_warning for each warning of the
-// configuration, a set_loaded for each set and a database_loaded for each
-// database, then builds the gRPC server and the admin server before it opens
-// any socket. It opens the gRPC listener, then
-// the admin listener, resolving their host names within listenTimeout; if
-// one cannot open, the other is closed, startup_failed is logged and Run
-// fails. A signal received while a listener opens cancels it. Once both are
-// open, Run logs listening for each, makes both report ready (/readyz 200,
-// gRPC health SERVING), logs ready, starts the refreshers of the sets read
-// from files and of the databases, and starts answering. A signal received
-// before then starts the shutdown at once.
+// configuration, a set_loaded for each set, a database_loaded for each
+// database and, with server.tls, a certificate_loaded, then builds the gRPC
+// server and the admin server before it opens any socket. It opens the gRPC
+// listener, then the admin listener, resolving their host names within
+// listenTimeout; if one cannot open, the other is closed, startup_failed is
+// logged and Run fails. A signal received while a listener opens cancels it.
+// Once both are open, Run logs listening for each, makes both report ready
+// (/readyz 200, gRPC health SERVING), logs ready, starts the refreshers of
+// the sets read from files and of the databases, and starts answering. A
+// signal received before then starts the shutdown at once.
 //
 // # Sets
 //
@@ -40,6 +41,20 @@
 // use. The refreshers record what they do in the tessera_enrichment_database_*
 // metrics and in the database_loaded and database_load_failed events: a
 // decision only reads the store of the databases.
+//
+// # TLS
+//
+// With server.tls, the gRPC listener speaks TLS. Each new connection checks
+// the identity of the files of server.tls in its handshake, and reads them
+// again only when one changed, within a second, one check at a time (see
+// certificates): a valid new version replaces the certificate in use, for
+// this connection and the next ones, and an invalid one leaves it. The
+// checks record what they do in
+// tessera_tls_certificate_not_after_timestamp_seconds and in the
+// certificate_loaded and certificate_load_failed events, from the goroutine
+// of the handshake: a decision never reads the files. A connection keeps
+// the certificate of its handshake. tessera_tls_handshake_errors_total
+// counts the handshakes that fail.
 //
 // # Shutdown
 //
@@ -90,12 +105,13 @@
 // failed, and after a forced shutdown. It logs every such error before
 // returning it. It also fails, before it builds anything else, when the
 // policy does not compile, which a valid configuration rules out, and when
-// Options.Sets or Options.Databases is nil and the sets or the databases
-// cannot be loaded.
+// Options.Sets, Options.Databases or Options.Certificate is nil and the
+// sets, the databases or the certificate cannot be loaded.
 package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
@@ -157,6 +173,9 @@ type Options struct {
 	// Databases are the databases of the configuration, as LoadDatabases
 	// loaded them. Nil makes Run load them.
 	Databases *Databases
+	// Certificate is the certificate of the gRPC listener, as
+	// LoadCertificate loaded it, with server.tls. Nil makes Run load it.
+	Certificate *Certificate
 	// Listen opens a listener: the gRPC listener, then the admin listener.
 	// ctx ends when a signal arrives or when the opening takes too long. Nil
 	// uses net.ListenConfig.
@@ -169,13 +188,17 @@ type Options struct {
 	// the server of a listener returns; listenTimeout replaces the constant;
 	// setTime changes the refresh and the max_staleness of every set and the
 	// refresh of every database, so that a test can use less than the
-	// minimum of the configuration.
-	decider       extauthz.Decider
-	afterDrain    func()
-	flushing      func()
-	served        func(listener string, err error)
-	listenTimeout time.Duration
-	setTime       func(time.Duration) time.Duration
+	// minimum of the configuration; certificateHooks are those of the
+	// checks of the files of server.tls, and handshakeTimeout, when
+	// positive, replaces extauthz.HandshakeTimeout.
+	decider          extauthz.Decider
+	afterDrain       func()
+	flushing         func()
+	served           func(listener string, err error)
+	listenTimeout    time.Duration
+	setTime          func(time.Duration) time.Duration
+	certificateHooks certificateHooks
+	handshakeTimeout time.Duration
 }
 
 // Run serves cfg, a loaded and valid configuration, until a shutdown. See
@@ -203,6 +226,13 @@ func Run(cfg *config.Config, opts Options) error {
 			return err
 		}
 	}
+	certificate := opts.Certificate
+	if certificate == nil {
+		var err error
+		if certificate, err = LoadCertificate(cfg); err != nil {
+			return err
+		}
+	}
 	policy := EnginePolicy(cfg)
 	declared := loaded.Store.Declarations()
 	// The analysis of the user-agent header, whose cache every decision
@@ -211,7 +241,7 @@ func Run(cfg *config.Config, opts Options) error {
 	if cfg.Enrichment.UserAgent != nil {
 		userAgent = useragent.New(cfg.Enrichment.UserAgent.CacheEntries)
 	}
-	m := metrics.New(opts.Build, opts.ConfigHash, policy, declared, databases.Store.Kinds(), userAgent)
+	m := metrics.New(opts.Build, opts.ConfigHash, policy, declared, databases.Store.Kinds(), userAgent, cfg.Server.TLS != nil)
 	rules := make([]string, len(policy.Rules))
 	for i, r := range policy.Rules {
 		rules[i] = r.Name
@@ -272,6 +302,14 @@ func Run(cfg *config.Config, opts Options) error {
 			dbReports.Loaded(string(k), db, load.Duration)
 		}
 	}
+	// Each new connection gets the certificate in use, which its handshake
+	// checks first.
+	var tlsConfig *tls.Config
+	if certificate != nil {
+		reports := certificateReports{metrics: m, logger: logger}
+		reports.loaded(certificate.version, certificate.Load.Duration)
+		tlsConfig = &tls.Config{GetConfigForClient: newCertificates(certificate, reports, opts.certificateHooks).configFor}
+	}
 
 	grpcServer := extauthz.NewServer(decider, extauthz.Options{
 		MaxConnections:       cfg.Server.MaxConnections,
@@ -283,7 +321,10 @@ func Run(cfg *config.Config, opts Options) error {
 			Header:      cfg.ClientIP.Header,
 			TrustedHops: cfg.ClientIP.TrustedHops,
 		},
-		OnPanic: recorder.Panic,
+		OnPanic:          recorder.Panic,
+		TLS:              tlsConfig,
+		HandshakeFailed:  m.HandshakeFailed,
+		HandshakeTimeout: opts.handshakeTimeout,
 	})
 	adminServer := admin.NewServer(m.Handler())
 

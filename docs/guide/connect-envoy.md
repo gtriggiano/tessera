@@ -33,7 +33,7 @@ clusters:
                   socket_address: { address: tessera, port_value: 9001 }
 ```
 
-The gRPC listener has no TLS and no authentication: keep the connection on a private network ([The listener](../reference/grpc-api.md#the-listener)). For Envoy's active health checks, tessera serves the gRPC health service, for the empty service name and for `envoy.service.auth.v3.Authorization` ([Health service](../reference/grpc-api.md#health-service)).
+By default, the gRPC listener has no TLS and no authentication: keep the connection on a private network ([The listener](../reference/grpc-api.md#the-listener)), or [encrypt it with TLS](#encrypt-the-connection-with-tls). For Envoy's active health checks, tessera serves the gRPC health service, for the empty service name and for `envoy.service.auth.v3.Authorization` ([Health service](../reference/grpc-api.md#health-service)).
 
 ## Add the filter
 
@@ -138,6 +138,119 @@ CGI applications and WSGI servers read the headers as meta-variables, which turn
 ## Tell tessera where the client address is
 
 By default, tessera takes the client address from the connection to Envoy. When clients reach Envoy through a load balancer or other proxies, declare the source of the address in [`client_ip`](../reference/configuration.md#client-ip), and configure Envoy to match. [Set the client address](./client-address.md) shows both sides for each source.
+
+## Encrypt the connection with TLS
+
+With [`server.tls`](../reference/configuration.md#server-tls), tessera speaks TLS on its gRPC listener, and Envoy checks its certificate. With [`server.tls.client_ca_file`](../reference/configuration.md#server-tls-client-ca-file), tessera also requires a client certificate. tessera accepts every client certificate that this authority signs, so in production use an authority that signs only the client certificates of Envoy. For a test, the steps below use one certificate authority for both certificates.
+
+1. Make the certificates. For a test, make them with OpenSSL 3, in a directory `tls`. In production, use your own authority, or cert-manager on Kubernetes ([Rotate the certificate](./deployment.md#rotate-the-certificate)).
+
+   ```sh
+   openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 365 \
+     -subj "/CN=Example CA" -keyout ca.key -out ca.crt
+   openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 90 \
+     -subj "/CN=tessera.example.com" -addext "subjectAltName=DNS:tessera.example.com" \
+     -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" \
+     -CA ca.crt -CAkey ca.key -keyout tls.key -out tls.crt
+   openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 90 \
+     -subj "/CN=envoy" -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=clientAuth" \
+     -CA ca.crt -CAkey ca.key -keyout envoy.key -out envoy.crt
+   openssl verify -CAfile ca.crt tls.crt envoy.crt
+   ```
+
+   ```text
+   -----
+   -----
+   -----
+   tls.crt: OK
+   envoy.crt: OK
+   ```
+
+   `tls.crt` and `tls.key` are the certificate and the key of tessera, for the name `tessera.example.com`, which Envoy checks. `envoy.crt` and `envoy.key` are the client certificate of Envoy and its key. Give tessera `tls.crt`, `tls.key` and `ca.crt`, and Envoy `envoy.crt`, `envoy.key` and `ca.crt`. Neither needs `ca.key`: keep it apart. In the container image, the user `65532` must be able to read `tls.key`.
+
+2. Add `server.tls` to the configuration of tessera. The paths are relative to the configuration file:
+
+   ```yaml [config.yaml]
+   server:
+     max_connection_age: 1h
+     tls:
+       cert_file: tls/tls.crt
+       key_file: tls/tls.key
+       client_ca_file: tls/ca.crt
+   ```
+
+   [`server.max_connection_age`](../reference/configuration.md#server-max-connection-age) makes Envoy open a new connection every hour or so. A connection keeps the certificate of its handshake, so a renewed certificate reaches Envoy within that time. Check the configuration, which reads the files:
+
+   ```sh
+   tessera config validate --config config.yaml
+   ```
+
+   ```text
+   configuration valid
+   ```
+
+3. Give the cluster `tessera` a TLS transport socket:
+
+   ```yaml [envoy.yaml]
+   clusters:
+     - name: tessera
+       type: STRICT_DNS
+       transport_socket:
+         name: envoy.transport_sockets.tls
+         typed_config:
+           "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+           sni: tessera.example.com
+           common_tls_context:
+             tls_certificates:
+               - certificate_chain: { filename: /etc/envoy/tls/envoy.crt }
+                 private_key: { filename: /etc/envoy/tls/envoy.key }
+             validation_context:
+               trusted_ca: { filename: /etc/envoy/tls/ca.crt }
+               match_typed_subject_alt_names:
+                 - san_type: DNS
+                   matcher: { exact: tessera.example.com }
+       typed_extension_protocol_options:
+         envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+           "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+           explicit_http_config:
+             http2_protocol_options: {}
+       load_assignment:
+         cluster_name: tessera
+         endpoints:
+           - lb_endpoints:
+               - endpoint:
+                   address:
+                     socket_address: { address: tessera, port_value: 9001 }
+   ```
+
+   - `sni` sends the name of tessera in the handshake. tessera serves the same certificate whatever the name.
+   - `tls_certificates` is the client certificate of Envoy, which `client_ca_file` requires.
+   - `validation_context` makes Envoy check the certificate of tessera against `ca.crt`, and its name. Without `match_typed_subject_alt_names`, Envoy accepts any certificate that the authority signs.
+   - gRPC requires the ALPN protocol `h2`, and tessera refuses a client that does not offer it. Envoy offers it on its own for a cluster with `http2_protocol_options`: you need no `alpn_protocols`.
+
+4. To negotiate TLS 1.3, let Envoy offer it in `tls_params`. By default, Envoy offers TLS 1.2 at most toward an upstream, and tessera accepts TLS 1.2 from its default [`server.tls.min_version`](../reference/configuration.md#server-tls-min-version), `"1.2"`. With `min_version: "1.3"`, Envoy must offer TLS 1.3, or every handshake fails:
+
+   ```yaml [envoy.yaml]
+   common_tls_context:
+     tls_params:
+       tls_maximum_protocol_version: TLSv1_3
+   ```
+
+   The admin interface of Envoy, if you have one, counts the handshakes by version. After one request through Envoy with its defaults:
+
+   ```sh
+   curl -s http://127.0.0.1:9901/stats | grep 'cluster.tessera.ssl.versions'
+   ```
+
+   ```text
+   cluster.tessera.ssl.versions.TLSv1.2: 1
+   ```
+
+   The same request with `tls_maximum_protocol_version: TLSv1_3` gives:
+
+   ```text
+   cluster.tessera.ssl.versions.TLSv1.3: 1
+   ```
 
 ## A complete example
 
@@ -272,6 +385,25 @@ content-length: 0
 ```
 
 Envoy answers with the status of `status_on_error` and an empty body, which tells this failure apart from a missing upstream.
+
+With [TLS](#encrypt-the-connection-with-tls), tessera writes a [`certificate_loaded`](../reference/logs.md#certificate-loaded) event at startup, after `starting`:
+
+```text
+ts=2026-12-01T12:52:05.731Z level=info msg=certificate_loaded not_after=2027-03-01T12:51:27Z duration_ms=0.505
+```
+
+After the requests through Envoy, the TLS metrics show the expiry of the certificate, and no failed handshake:
+
+```sh
+curl -s http://127.0.0.1:9090/metrics | grep '^tessera_tls'
+```
+
+```text
+tessera_tls_certificate_not_after_timestamp_seconds 1.803905487e+09
+tessera_tls_handshake_errors_total 0
+```
+
+When Envoy answers every request with `503` and the handshake errors grow, see [Envoy cannot complete the TLS handshake](./troubleshooting.md#envoy-cannot-complete-the-tls-handshake).
 
 ## Next steps
 

@@ -9,7 +9,9 @@ description: "The gRPC listener of tessera serve: the external authorization and
 ## The listener
 
 - `server.listen` is a TCP address, `:9001` by default, or a Unix socket.
-- The listener speaks gRPC over cleartext HTTP/2, without TLS. It has no authentication: let only Envoy reach it, through a private network or a Unix socket.
+- Without [`server.tls`](./configuration.md#server-tls), the listener speaks gRPC over cleartext HTTP/2. It has no authentication then: let only Envoy reach it, through a private network or a Unix socket.
+- With `server.tls`, the listener speaks gRPC over TLS only, with the ALPN protocol `h2`, from the version of [`server.tls.min_version`](./configuration.md#server-tls-min-version), TLS 1.2 by default. With [`server.tls.client_ca_file`](./configuration.md#server-tls-client-ca-file), it requires a client certificate that one of the authorities of that file signs.
+- tessera checks the files of `server.tls` in the handshake of each new connection, and reads them again when one changed: each new connection gets the certificate in use. A connection keeps the certificate of its handshake while it stays open: [`server.max_connection_age`](./configuration.md#server-max-connection-age) makes Envoy open new ones. [`server.tls`](./configuration.md#server-tls) describes the checks, with their bounds.
 - A Unix socket is created when tessera starts, with the permissions that the umask of the process allows, and removed when it stops. A file that already exists at its path stops the startup (see [`startup_failed`](./logs.md#startup-failed)).
 - The listener offers no server reflection.
 
@@ -72,13 +74,13 @@ tessera sends the header names in lowercase, those of the upstream headers too.
 | Concurrent calls on one connection | [`server.max_concurrent_streams`](./configuration.md#server-max-concurrent-streams), `1024` by default |
 | Size of a request message | 256 KiB, fixed |
 | Age of a connection | [`server.max_connection_age`](./configuration.md#server-max-connection-age), no limit by default |
-| HTTP/2 handshake of a new connection | 5 s, fixed |
+| Handshakes of a new connection, TLS and HTTP/2 | 5 s, fixed |
 
 - **Open connections.** The count includes the connections still in their handshake. A connection beyond the limit is closed as soon as tessera accepts it, before any HTTP/2 exchange, and counts in [`tessera_grpc_connections_refused_total`](./metrics.md#tessera-grpc-connections-refused-total). tessera refuses it rather than letting it wait. A connection left in the operating system's backlog would look connected to Envoy, so Envoy's connect timeout would not apply, and its calls would wait until the filter timeout. Envoy sees the connection close at once, and fails the call as described in [What Envoy needs](#what-envoy-needs).
 - **Concurrent calls.** tessera announces the limit to each client when the connection opens, and a client that keeps to it, as Envoy does, starts no more calls than that on one connection. A call beyond the limit is refused with the HTTP/2 error `REFUSED_STREAM`.
 - **Message size.** A `CheckRequest` larger than 256 KiB fails with the gRPC status `RESOURCE_EXHAUSTED`, without a decision. Envoy then applies its own behavior for a failed call.
 - **Connection age.** At that age, with a random variation of up to 10%, tessera asks the client to close the connection, and lets the calls in progress on it finish.
-- **Handshake.** A connection whose client has not completed the HTTP/2 handshake 5 s after it opened is closed.
+- **Handshake.** A connection whose client has not completed its handshakes 5 s after it opened is closed: the TLS handshake with [`server.tls`](./configuration.md#server-tls), then the HTTP/2 one. A TLS handshake that fails counts in [`tessera_tls_handshake_errors_total`](./metrics.md#tessera-tls-handshake-errors-total).
 - **During a shutdown.** When the gRPC listener closes, the connections whose client has sent nothing are closed at once; a connection still in its handshake is closed at the end of its 5 s, or when [`server.shutdown_timeout`](./configuration.md#server-shutdown-timeout) passes, whichever comes first.
 
 ## What Envoy needs
@@ -87,6 +89,7 @@ tessera expects these settings of Envoy. [Connect Envoy](../guide/connect-envoy.
 
 - **The filter.** Envoy's `ext_authz` HTTP filter calls tessera over gRPC, with `transport_api_version: V3` ([Add the filter](../guide/connect-envoy.md#add-the-filter)).
 - **The cluster.** The Envoy cluster for tessera uses HTTP/2, which gRPC requires ([Add the cluster](../guide/connect-envoy.md#add-the-cluster)).
+- **TLS.** With [`server.tls`](./configuration.md#server-tls), the cluster has a TLS transport socket. Envoy offers TLS 1.2 at most by default, which the default `server.tls.min_version` accepts; with `server.tls.min_version: "1.3"`, the cluster must offer TLS 1.3. With `server.tls.client_ca_file`, it presents a client certificate ([Encrypt the connection with TLS](../guide/connect-envoy.md#encrypt-the-connection-with-tls)).
 - **A failed call.** With `failure_mode_allow: false`, Envoy denies a request that it gets no decision for: when tessera is unreachable, too slow, or ends the call with an error. It answers with the status of `status_on_error`, 403 Forbidden by default. With `true`, Envoy allows such a request ([Deny when tessera does not answer](../guide/connect-envoy.md#deny-when-tessera-does-not-answer)).
 - **No request body.** tessera does not read the body: leave `with_request_body` unset, so that a large body cannot exceed the [message size limit](#limits) ([Leave the request body out](../guide/connect-envoy.md#leave-the-request-body-out)).
 - **Health checks.** gRPC health checks from Envoy or from an orchestrator use the empty service name or `envoy.service.auth.v3.Authorization` ([Health service](#health-service)).

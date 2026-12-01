@@ -7,6 +7,7 @@ package extauthz
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -22,6 +23,7 @@ import (
 	rpcstatus "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/grpclog"
 	"google.golang.org/grpc/health"
 	healthgrpc "google.golang.org/grpc/health/grpc_health_v1"
@@ -44,7 +46,8 @@ const ServiceName = "envoy.service.auth.v3.Authorization"
 const MaxMessageBytes = 256 << 10
 
 // HandshakeTimeout is the longest time a new connection has to complete its
-// HTTP/2 handshake; the server then closes it.
+// handshakes, of TLS when the server has it and of HTTP/2; the server then
+// closes it.
 const HandshakeTimeout = 5 * time.Second
 
 func init() {
@@ -80,6 +83,18 @@ type Options struct {
 	// OnPanic, when set, receives a panic that a call recovered: the call
 	// then fails with the gRPC status INTERNAL.
 	OnPanic func(*expr.Panic)
+	// TLS, when set, makes the server speak TLS, with this configuration:
+	// its GetConfigForClient can give each new connection the certificate
+	// in use. grpc-go adds the ALPN protocol h2, which it requires of every
+	// client. Nil, the server speaks cleartext HTTP/2.
+	TLS *tls.Config
+	// HandshakeFailed, when set, is called for each TLS handshake that
+	// fails, but for those of a connection whose client sent nothing, such
+	// as a TCP health check, and those that fail once the server stops.
+	HandshakeFailed func()
+	// HandshakeTimeout, when positive, replaces the constant
+	// HandshakeTimeout, which serve uses: the tests shorten it.
+	HandshakeTimeout time.Duration
 }
 
 // Server serves the authorization and health services on one listener.
@@ -98,24 +113,36 @@ type Server struct {
 	closing  bool
 	maxConns int
 	refused  func()
+
+	handshakeFailed func()
 }
 
 // NewServer returns a server that decides with d, within the ceilings of o.
 // Its health service answers NOT_SERVING until SetServing(true).
 func NewServer(d Decider, o Options) *Server {
 	s := &Server{
-		health:   health.NewServer(),
-		stopping: make(chan struct{}),
-		conns:    map[*conn]struct{}{},
-		maxConns: o.MaxConnections,
-		refused:  o.Refused,
+		health:          health.NewServer(),
+		stopping:        make(chan struct{}),
+		conns:           map[*conn]struct{}{},
+		maxConns:        o.MaxConnections,
+		refused:         o.Refused,
+		handshakeFailed: o.HandshakeFailed,
 	}
-	s.grpc = grpc.NewServer(
-		grpc.ConnectionTimeout(HandshakeTimeout),
+	timeout := HandshakeTimeout
+	if o.HandshakeTimeout > 0 {
+		timeout = o.HandshakeTimeout
+	}
+	options := []grpc.ServerOption{
+		// It bounds the TLS handshake too, which grpc-go makes within it.
+		grpc.ConnectionTimeout(timeout),
 		grpc.MaxConcurrentStreams(o.MaxConcurrentStreams),
 		grpc.MaxRecvMsgSize(MaxMessageBytes),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: o.MaxConnectionAge}),
-	)
+	}
+	if o.TLS != nil {
+		options = append(options, grpc.Creds(handshakes{TransportCredentials: credentials.NewTLS(o.TLS), server: s}))
+	}
+	s.grpc = grpc.NewServer(options...)
 	authv3.RegisterAuthorizationServer(s.grpc, authorization{decider: d, clientIP: o.ClientIP, onPanic: o.OnPanic})
 	healthgrpc.RegisterHealthServer(s.grpc, healthService{Server: s.health, stopping: s.stopping})
 	s.SetServing(false)
@@ -241,6 +268,43 @@ func (c *conn) Close() error {
 		c.server.mu.Unlock()
 	})
 	return c.Conn.Close()
+}
+
+// handshakes are the TLS credentials of the server, which report the
+// handshakes that fail.
+type handshakes struct {
+	credentials.TransportCredentials
+	server *Server
+}
+
+func (h handshakes) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	c, info, err := h.TransportCredentials.ServerHandshake(raw)
+	if err != nil {
+		h.server.failedHandshake(raw)
+	}
+	return c, info, err
+}
+
+func (h handshakes) Clone() credentials.TransportCredentials {
+	return handshakes{TransportCredentials: h.TransportCredentials.Clone(), server: h.server}
+}
+
+// failedHandshake reports the failed TLS handshake of raw, a connection of
+// the listener, unless its client sent nothing or the server is stopping:
+// the stop then closes the connections in their handshake itself.
+func (s *Server) failedHandshake(raw net.Conn) {
+	if s.handshakeFailed == nil {
+		return
+	}
+	if c, ok := raw.(*conn); ok && !c.read.Load() {
+		return
+	}
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
+	if !closing {
+		s.handshakeFailed()
+	}
 }
 
 func (s *Server) endWatches() {

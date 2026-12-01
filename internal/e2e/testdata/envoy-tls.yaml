@@ -1,0 +1,100 @@
+# The front proxy of TestEnvoyTLS: as envoy.yaml, with TLS to tessera, with
+# the defaults of Envoy, and its admin interface for the statistics of TLS.
+# Envoy checks the certificate of tessera against the authority of
+# tls/server-ca.crt and its name, tessera.example.com, and presents its own
+# certificate. The test generates the certificates and the keys, writes this
+# file next to them, with tls_params in its case of TLS 1.3, and mounts their
+# directory at /etc/envoy/tls.
+admin:
+  address:
+    socket_address: { address: 0.0.0.0, port_value: 9901 }
+static_resources:
+  listeners:
+    - name: front
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8080 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: front
+                # As the documentation recommends: Envoy appends the address
+                # of its peer to X-Forwarded-For, and normalizes the path
+                # before tessera sees it.
+                use_remote_address: true
+                xff_num_trusted_hops: 1
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: UNESCAPE_AND_REDIRECT
+                # The test compares the x-request-id that Envoy used with
+                # the request_id of the decision event.
+                always_set_request_id_in_response: true
+                # As the documentation recommends with upstream headers: a
+                # header such as x_client_country cannot stand for
+                # x-client-country.
+                common_http_protocol_options:
+                  headers_with_underscores_action: REJECT_REQUEST
+                route_config:
+                  virtual_hosts:
+                    - name: all
+                      domains: ["*"]
+                      routes:
+                        - match: { prefix: "/" }
+                          route: { cluster: upstream }
+                http_filters:
+                  - name: envoy.filters.http.ext_authz
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      failure_mode_allow: false
+                      # A failed call to tessera answers 503, so that a 403
+                      # can only be tessera's decision.
+                      status_on_error: { code: ServiceUnavailable }
+                      grpc_service:
+                        envoy_grpc: { cluster_name: tessera }
+                        timeout: 1s
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: tessera
+      type: STRICT_DNS
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: tessera.example.com
+          # Envoy offers TLS 1.2 at most by default, which the default
+          # server.tls.min_version of tessera accepts, and h2 with ALPN on its
+          # own, for a cluster of HTTP/2.
+          common_tls_context:
+            tls_certificates:
+              - certificate_chain: { filename: /etc/envoy/tls/envoy.crt }
+                private_key: { filename: /etc/envoy/tls/envoy.key }
+            validation_context:
+              trusted_ca: { filename: /etc/envoy/tls/server-ca.crt }
+              match_typed_subject_alt_names:
+                - san_type: DNS
+                  matcher: { exact: tessera.example.com }
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config:
+            http2_protocol_options: {}
+      load_assignment:
+        cluster_name: tessera
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: tessera, port_value: 9001 }
+    - name: upstream
+      type: STRICT_DNS
+      load_assignment:
+        cluster_name: upstream
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: upstream, port_value: 8081 }

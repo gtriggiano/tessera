@@ -15,7 +15,7 @@ The **tessera** binary has a command that answers Envoy's authorization requests
 | [`tessera version`](#tessera-version) | Print build information |
 | [`tessera`, `tessera help`](#tessera-and-tessera-help) | Print help |
 
-Only `tessera serve` opens sockets. `tessera config print` reads one file, the configuration. `tessera serve`, `tessera eval` and `tessera config validate` also read its [set](./configuration.md#sets) and [database](./configuration.md#enrichment) files.
+Only `tessera serve` opens sockets. `tessera config print` reads one file, the configuration. `tessera serve`, `tessera eval` and `tessera config validate` also read its [set](./configuration.md#sets) and [database](./configuration.md#enrichment) files. `tessera serve` and `tessera config validate` read the files of [`server.tls`](./configuration.md#server-tls) too.
 
 ## Synopsis
 
@@ -55,7 +55,7 @@ With neither, the command fails with `no configuration file; use --config or TES
 ### Output streams
 
 - Standard output carries the result of the command: help, build information, the evaluation of `tessera eval`, `configuration valid`, the printed configuration, and the [log events](./logs.md) of `tessera serve`, its errors included.
-- Standard error carries the errors of the command line, one line each: `tessera: <message>`, and the warnings of [`tessera config validate`](#tessera-config-validate): `tessera: warning: <message>`. `tessera serve` writes there only the errors found before it reads its configuration, its sets and its databases.
+- Standard error carries the errors of the command line, one line each: `tessera: <message>`, and the warnings of [`tessera config validate`](#tessera-config-validate): `tessera: warning: <message>`. `tessera serve` writes there only the errors found before it reads its configuration, its sets, its databases and its certificate.
 
 ### Exit status
 
@@ -63,7 +63,7 @@ With neither, the command fails with `no configuration file; use --config or TES
 | --- | --- |
 | 0 | Success. For `tessera serve`, a shutdown in which every call finished. |
 | 1 | Runtime failure: the output could not be written, or `tessera serve` could not open a listener, a listener failed, or its shutdown was forced (see [Exit status of `serve`](#exit-status-of-serve)). |
-| 2 | Usage or configuration error: an unknown command, argument or flag, an invalid flag value, a configuration file that is not selected, missing, unreadable or invalid, or a set or a database that cannot be read or is invalid. |
+| 2 | Usage or configuration error: an unknown command, argument or flag, an invalid flag value, a configuration file that is not selected, missing, unreadable or invalid, or a set, a database or a file of `server.tls` that cannot be read or is invalid. |
 
 ### Signals
 
@@ -79,10 +79,10 @@ Answers Envoy's external authorization requests on the gRPC listener, at [`serve
 
 ### Startup
 
-1. Reads the [selected file](#configuration-file) and checks it like `tessera config validate`, loads every [set](./configuration.md#sets), reading its file when it has one, and reads every [database](./configuration.md#enrichment). An error here, an invalid set or database included, prints `tessera: <message>` and exits with status 2, before anything opens.
-2. Logs [`starting`](./logs.md#starting), then a [`config_warning`](./logs.md#config-warning) for each warning of the configuration, then a [`set_loaded`](./logs.md#set-loaded) for each set and a [`database_loaded`](./logs.md#database-loaded) for each database.
+1. Reads the [selected file](#configuration-file) and checks it like `tessera config validate`. It loads every [set](./configuration.md#sets), reading its file when it has one, reads every [database](./configuration.md#enrichment), and reads the files of [`server.tls`](./configuration.md#server-tls). An error here, an invalid set, database or certificate included, prints `tessera: <message>` and exits with status 2, before anything opens.
+2. Logs [`starting`](./logs.md#starting), then a [`config_warning`](./logs.md#config-warning) for each warning of the configuration, then a [`set_loaded`](./logs.md#set-loaded) for each set, a [`database_loaded`](./logs.md#database-loaded) for each database, and a [`certificate_loaded`](./logs.md#certificate-loaded) with `server.tls`.
 3. Opens the gRPC listener, then the admin listener, within 10 seconds for both, the time to resolve their host names included. If one cannot open, or does not open in time, the other is closed, [`startup_failed`](./logs.md#startup-failed) is logged and the exit status is 1. A signal stops a listener that is still resolving its host name in the same way.
-4. Logs [`listening`](./logs.md#listening) for each listener, reports ready, on `/readyz` and through the gRPC health service, logs [`ready`](./logs.md#ready), starts checking each set file every [`sets.<name>.refresh`](./configuration.md#sets-name-refresh) and each database file every [`enrichment.geo.refresh`](./configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](./configuration.md#enrichment-asn-refresh), and starts answering.
+4. Logs [`listening`](./logs.md#listening) for each listener, reports ready, on `/readyz` and through the gRPC health service, logs [`ready`](./logs.md#ready), starts checking each set file every [`sets.<name>.refresh`](./configuration.md#sets-name-refresh) and each database file every [`enrichment.geo.refresh`](./configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](./configuration.md#enrichment-asn-refresh), and starts answering. From then on, the handshake of each new connection checks the files of `server.tls`.
 
 ### Output
 
@@ -115,7 +115,7 @@ Give the orchestrator a grace period longer than `server.drain_delay` plus `serv
 | Shutdown cut by another signal | `shutdown_complete outcome=forced forced_by=signal` | 1 |
 | A listener could not open | `startup_failed` | 1 |
 | A listener failed while serving or during the shutdown | `listener_failed` | 1 |
-| Invalid usage or configuration, an invalid set or database included | None: `tessera: <message>` | 2 |
+| Invalid usage or configuration, an invalid set, database or certificate included | None: `tessera: <message>` | 2 |
 
 ## `tessera eval`
 
@@ -561,13 +561,13 @@ The text and the JSON output are meant for reading and for trying a policy. They
 tessera config validate --config config.yaml
 ```
 
-Reads the [selected file](#configuration-file), checks it as the [configuration reference](./configuration.md) describes, compiles the conditions of the rules, the upstream headers, the decision fields and the expressions of the custom metrics, reads the file of every [set](./configuration.md#sets) and every [database](./configuration.md#enrichment), and prints `configuration valid`. It opens no socket:
+Reads the [selected file](#configuration-file), checks it as the [configuration reference](./configuration.md) describes, compiles the conditions of the rules, the upstream headers, the decision fields and the expressions of the custom metrics. It reads the file of every [set](./configuration.md#sets) and every [database](./configuration.md#enrichment), and the files of [`server.tls`](./configuration.md#server-tls), then prints `configuration valid`. It opens no socket:
 
 ```text
 configuration valid
 ```
 
-An invalid configuration, or a set file or a database that is missing or invalid, prints its first error on standard error and exits with status 2:
+An invalid configuration, or a file that is missing or invalid, prints its first error on standard error and exits with status 2:
 
 ```text
 tessera: policy.default_action (line 2, column 19): expected allow or deny
@@ -582,6 +582,10 @@ tessera: enrichment.geo.database (line 3, column 15): the file is not a valid MM
 ```
 
 ```text
+tessera: server.tls.key_file (line 4, column 15): the private key does not match the certificate
+```
+
+```text
 tessera: sets.stores.file (line 9, column 11): line 3, column 88 of the file: feature 3, polygon 1, ring 2: the ring is not closed: its last position differs from its first
 ```
 
@@ -591,7 +595,8 @@ A warning is a problem that does not make the configuration invalid. `tessera co
 
 - a set or a database that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads, which tessera loads and checks all the same;
 - the analysis of the user-agent header, [`enrichment.user_agent`](./configuration.md#enrichment-user-agent), when none of them reads `ua`;
-- a custom metric label whose value can be an attribute that clients choose, as [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) describes.
+- a custom metric label whose value can be an attribute that clients choose, as [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) describes;
+- a certificate of [`server.tls`](./configuration.md#server-tls) that has expired, or that is not valid yet.
 
 For example:
 
@@ -621,7 +626,7 @@ The output of `tessera config validate`, its warnings included, is not part of t
 tessera config print --config config.yaml
 ```
 
-Reads and checks the [selected file](#configuration-file) like `tessera config validate`, without reading the set and database files or printing the warnings, then prints the configuration as YAML, with every default applied and the keys in the order of the [configuration reference](./configuration.md). For a file that sets only `policy.default_action`:
+Reads and checks the [selected file](#configuration-file) like `tessera config validate`, without reading the set, database and certificate files or printing the warnings, then prints the configuration as YAML, with every default applied and the keys in the order of the [configuration reference](./configuration.md). For a file that sets only `policy.default_action`:
 
 ```text
 server:
@@ -661,6 +666,7 @@ metrics:
 - A literal `${` in a value is printed as `$${`, so that the value reads back as written.
 - Durations are printed in a normal form: `90s` is printed as `1m30s`, `30m` as `30m0s`, and `500ms` as `500ms`.
 - A relative socket path in `server.listen` is printed as an absolute path.
+- `server.tls` and its `client_ca_file` show only when the file writes them. Their relative paths are printed as absolute paths, and `min_version` in quotes, such as `"1.2"`.
 - `client_ip` shows the keys of its source only: `client_ip.from`, with `client_ip.header` or `client_ip.trusted_hops` when the source has one.
 - `enrichment` shows only the databases that the file configures, each with its `database`, whose relative path is printed as an absolute path, and its `refresh`.
 - The sets are sorted by name. Each shows the keys of its source only: `type`, `values` and `max_entries` for a set of values, and every key but `values` for a set with a file, whose relative path is printed as an absolute path. A value of `values` is printed as a string, `"64496"` for the integer `64496`.

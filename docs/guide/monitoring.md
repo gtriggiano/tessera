@@ -96,6 +96,15 @@ By default, `max_staleness` is `0s`: a set has no limit and never becomes unavai
 
 The third query is the age of the data in each database, from its build time.
 
+### TLS
+
+```text
+tessera_tls_certificate_not_after_timestamp_seconds - time()
+increase(tessera_tls_handshake_errors_total[5m])
+```
+
+With [`server.tls`](../reference/configuration.md#server-tls), the first query gives the seconds left before the certificate of the gRPC listener expires. The second gives the TLS handshakes that failed in the last 5 minutes: a client without a valid certificate, or an Envoy that refuses the certificate of tessera ([`tessera_tls_handshake_errors_total`](../reference/metrics.md#tessera-tls-handshake-errors-total)).
+
 ### Build and configuration
 
 ```text
@@ -138,6 +147,11 @@ groups:
         expr: increase(tessera_custom_metric_overflow_total[15m]) > 0
       - alert: TesseraConnectionsRefused
         expr: increase(tessera_grpc_connections_refused_total[5m]) > 0
+      - alert: TesseraCertificateExpiring
+        expr: tessera_tls_certificate_not_after_timestamp_seconds - time() < 14 * 86400
+      - alert: TesseraHandshakeErrors
+        expr: increase(tessera_tls_handshake_errors_total[5m]) > 10
+        for: 10m
       - alert: TesseraPolicyInAuditMode
         expr: tessera_policy_audit_mode == 1
         for: 1d
@@ -157,6 +171,8 @@ groups:
 | `TesseraCustomMetricsDropped` | The custom metrics did not count some decisions, because their queue was full. | [When tessera counts](../reference/metrics.md#when-tessera-counts) |
 | `TesseraCustomMetricOverflow` | A custom metric has its `max_series` series, and did not count decisions with new label values. | [Keep the series few](./custom-metrics.md#keep-the-series-few) |
 | `TesseraConnectionsRefused` | Envoy opened more connections than `server.max_connections` allows, and its calls on the refused ones failed. | [`server.max_connections`](../reference/configuration.md#server-max-connections) |
+| `TesseraCertificateExpiring` | The certificate of the gRPC listener expires within 14 days, or has expired: Envoy refuses an expired certificate on its new connections. Renewal stopped, or tessera does not read the new files. | [Envoy gets the old certificate](./troubleshooting.md#envoy-gets-the-old-certificate) |
+| `TesseraHandshakeErrors` | More than 10 TLS handshakes failed in 5 minutes, for 10 minutes: a client keeps failing to connect, as Envoy does when its TLS settings do not match those of tessera, and then its calls fail too. A port scan, or one client that fails a few times, does not fire it. | [Envoy cannot complete the TLS handshake](./troubleshooting.md#envoy-cannot-complete-the-tls-handshake) |
 | `TesseraPolicyInAuditMode` | The policy has been in audit mode for a day: tessera allows every request. | [Audit a policy](./policy-rules.md#audit-a-policy) |
 
 ## Verify it
@@ -169,7 +185,7 @@ promtool check rules tessera-alerts.yml
 
 ```text
 Checking tessera-alerts.yml
-  SUCCESS: 13 rules found
+  SUCCESS: 15 rules found
 ```
 
 Once Prometheus has loaded the file, the query `ALERTS{alertname=~"Tessera.*"}` lists the alerts that are pending or firing.

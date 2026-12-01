@@ -1,12 +1,15 @@
 package source
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gtriggiano/tessera/internal/sets"
 )
@@ -156,5 +159,60 @@ func TestReadAreaFile(t *testing.T) {
 	writeFile(t, path, "192.0.2.0/24\ns3cr3t\n")
 	if _, _, err := ReadFile(path, sets.CIDR, 10); Problem(err) != "line 2 of the file: expected an IP address or a network, such as 192.0.2.0/24 or 2001:db8::/32" {
 		t.Errorf("Problem of a text file: %q", Problem(err))
+	}
+}
+
+// Stat describes a file as a read does, without its content; Same and Racy
+// compare the versions it describes.
+func TestStat(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tls.crt")
+	writeFile(t, path, "certificate\n")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	read := time.Now()
+	_, id, err := Read(path, func(r io.Reader, _ int64) ([]byte, error) { return io.ReadAll(r) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, err := Stat(path)
+	if err != nil || !stat.Same(id) || stat.Sum != ([32]byte{}) || id.Racy(read) {
+		t.Fatalf("Stat: %+v, %v; read %+v", stat, err, id)
+	}
+	// Rewritten in place, with the same size: another modification time.
+	writeFile(t, path, "CERTIFICATE\n")
+	if now, err := Stat(path); err != nil || now.Same(id) || !now.Racy(read) {
+		t.Fatalf("rewritten: %+v, %v", now, err)
+	}
+	// A symbolic link is followed.
+	link := filepath.Join(dir, "link.crt")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if linked, err := Stat(link); err != nil || linked.Inode == 0 {
+		t.Fatalf("link: %+v, %v", linked, err)
+	}
+	for name, want := range map[string]error{"missing.crt": ErrNotFound, ".": ErrNotRegular} {
+		if _, err := Stat(filepath.Join(dir, name)); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", name, err, want)
+		}
+	}
+}
+
+// ReadContext stops when its context ends: the read fails as a file that
+// cannot be read.
+func TestReadContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tls.crt")
+	writeFile(t, path, "certificate\n")
+	all := func(r io.Reader, _ int64) ([]byte, error) { return io.ReadAll(r) }
+	if data, _, err := ReadContext(context.Background(), path, all); err != nil || string(data) != "certificate\n" {
+		t.Fatalf("read: %q, %v", data, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := ReadContext(ctx, path, all); !errors.Is(err, ErrRead) {
+		t.Fatalf("ended context: %v, want %v", err, ErrRead)
 	}
 }

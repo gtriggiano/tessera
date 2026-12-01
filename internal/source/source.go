@@ -1,7 +1,9 @@
 // Package source reads the content of a set or of a database from a file,
 // and keeps the copies read from files up to date. It reads a file through
 // the open descriptor, and reports the identity of what it read, so that a
-// later check can tell a changed file from the same one.
+// later check can tell a changed file from the same one. Stat and the
+// methods of Identity let another check, such as that of the certificate of
+// the gRPC listener, do the same.
 package source
 
 import (
@@ -39,6 +41,32 @@ func sameFile(a, b Identity) bool {
 	return a.Device == b.Device && a.Inode == b.Inode && a.Size == b.Size && a.ModTime.Equal(b.ModTime)
 }
 
+// Stat describes the file at path, following symbolic links, as a check of a
+// refresher does: its identity, without Sum. A file that does not exist or
+// cannot be described gives one of the errors of Read, and so does anything
+// but a regular file, with its identity.
+func Stat(path string) (Identity, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Identity{}, openError(err)
+	}
+	id := identity(info)
+	if !info.Mode().IsRegular() {
+		return id, ErrNotRegular
+	}
+	return id, nil
+}
+
+// Same reports whether id and other describe the same version of a file:
+// the same device, inode, size and modification time. It ignores Sum.
+func (id Identity) Same(other Identity) bool { return sameFile(id, other) }
+
+// Racy reports whether id, the identity of a version of a file that a read
+// started at read found, cannot be trusted: a file rewritten in place soon
+// after can keep it (see racyMargin). A check reads such a version again
+// until it is not racy.
+func (id Identity) Racy(read time.Time) bool { return racy(id.ModTime, read) }
+
 // The errors of a file that cannot be read. They never repeat the path.
 var (
 	ErrNotFound   = errors.New("the file does not exist")
@@ -72,6 +100,13 @@ func (e *Invalid) Unwrap() error { return e.Err }
 // the errors above.
 func Read[T any](path string, parse Parse[T]) (T, Identity, error) {
 	return read(context.Background(), path, parse)
+}
+
+// ReadContext is Read, stopped when ctx ends: the read then fails with
+// ErrRead. It checks ctx between reads of the content, so a read that the
+// operating system does not return from is not stopped.
+func ReadContext[T any](ctx context.Context, path string, parse Parse[T]) (T, Identity, error) {
+	return read(ctx, path, parse)
 }
 
 // ReadFile reads the set of type t, of at most maxEntries entries, from the

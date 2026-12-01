@@ -49,7 +49,7 @@ ok
 not ready: shutting down
 ```
 
-tessera is ready once both listeners are open, and stops being ready when a shutdown starts. It loads every [set](./configuration.md#sets) and every [database](./configuration.md#enrichment) before it opens its listeners, and does not start when one cannot be loaded: once it reports ready, every set and every database is loaded. A set that becomes unavailable later does not change readiness: [`tessera_set_available`](./metrics.md#tessera-set-available) reports it. A database is never unavailable: a file that tessera cannot read later leaves the copy in use. The only condition that `/readyz` can report is therefore:
+tessera is ready once both listeners are open, and stops being ready when a shutdown starts. It loads every [set](./configuration.md#sets), every [database](./configuration.md#enrichment) and the certificate of [`server.tls`](./configuration.md#server-tls) before it opens its listeners. It does not start when one cannot be loaded: once it reports ready, they are all loaded. A set that becomes unavailable later does not change readiness: [`tessera_set_available`](./metrics.md#tessera-set-available) reports it. A database is never unavailable: a file that tessera cannot read later leaves the copy in use. The only condition that `/readyz` can report is therefore:
 
 | Line | When |
 | --- | --- |

@@ -1,0 +1,15 @@
+# The policy of TestEnvoyTLS: the gRPC listener speaks TLS, and requires a
+# client certificate from Envoy. The test generates the certificates and
+# the keys, and mounts their directory at /etc/tessera/tls.
+server:
+  drain_delay: 1s
+  tls:
+    cert_file: tls/tls.crt
+    key_file: tls/tls.key
+    client_ca_file: tls/client-ca.crt
+policy:
+  default_action: deny
+  rules:
+    - name: www
+      action: allow
+      when: request.host == "www.example.com"

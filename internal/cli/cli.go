@@ -231,7 +231,7 @@ func configCommand(lookup config.LookupEnv) *cobra.Command {
 	parent := &cobra.Command{
 		Use:   "config",
 		Short: "Check or print the configuration",
-		Long:  "Check or print the configuration file, selected with --config or, when the flag is\nabsent, with the TESSERA_CONFIG environment variable. validate reads the files\nof the sets and the databases too; print reads only the configuration file.",
+		Long:  "Check or print the configuration file, selected with --config or, when the flag is\nabsent, with the TESSERA_CONFIG environment variable. validate reads the files\nof the sets, the databases and the certificates too; print reads only the\nconfiguration file.",
 		Args:  noArgs,
 		RunE:  help,
 	}
@@ -243,10 +243,11 @@ func configCommand(lookup config.LookupEnv) *cobra.Command {
 	validate := &cobra.Command{
 		Use:   "validate",
 		Short: "Check the configuration",
-		Long: "Check the configuration file, the file of every set and every database, as\n" +
-			"serve does before it opens a socket. Write each warning on standard error,\n" +
-			"which does not make the configuration invalid, and the largest number of\n" +
-			"series of each custom metric, and of all of them, on standard output.\n\n" +
+		Long: "Check the configuration file, the file of every set and every database, and\n" +
+			"the files of server.tls, as serve does before it opens a socket. Write each\n" +
+			"warning on standard error, which does not make the configuration invalid,\n" +
+			"and the largest number of series of each custom metric, and of all of them,\n" +
+			"on standard output.\n\n" +
 			"Exit status: 0 for a valid configuration, warnings or not; 2 for an invalid one.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -258,6 +259,9 @@ func configCommand(lookup config.LookupEnv) *cobra.Command {
 				return err
 			}
 			if _, err := app.LoadDatabases(cfg); err != nil {
+				return err
+			}
+			if _, err := app.LoadCertificate(cfg); err != nil {
 				return err
 			}
 			for _, w := range cfg.Warnings() {

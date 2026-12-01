@@ -63,6 +63,34 @@ func (c *Config) Warnings() []Warning { return c.warnings }
 // sets.partners.file, with its position in the file.
 func (c *Config) ErrorAt(path, problem string) error { return c.err(path, problem) }
 
+// WarnAt adds a warning of problem for the key at path, with its position in
+// the file, as ErrorAt places an error: a problem that only a file that the
+// configuration names shows, such as an expired certificate. The warnings
+// stay in the order of the file, and the same warning is added once.
+func (c *Config) WarnAt(path, problem string) {
+	var e *Error
+	if !errors.As(c.err(path, problem), &e) {
+		return
+	}
+	w := Warning{Path: e.Path, Line: e.Line, Column: e.Column, Problem: problem}
+	if slices.Contains(c.warnings, w) {
+		return
+	}
+	c.warnings = append(c.warnings, w)
+	sortWarnings(c.warnings)
+}
+
+// sortWarnings sorts warnings in the order of the file, keeping the order of
+// those at the same position.
+func sortWarnings(warnings []Warning) {
+	slices.SortStableFunc(warnings, func(a, b Warning) int {
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return a.Column - b.Column
+	})
+}
+
 // err returns an Error for path, at the position of path or, when path is
 // not in the file, of its nearest parent that is.
 func (c *Config) err(path, problem string) error {
@@ -83,8 +111,9 @@ func (c *Config) errAt(path string, l location, problem string) error {
 }
 
 // Load reads and checks the configuration file at path. It reads nothing but
-// that file, not even the files of the sets or the databases, and makes the
-// relative paths in it relative to its directory.
+// that file, not even the files of the sets, the databases or the
+// certificates, and makes the relative paths in it relative to its
+// directory.
 func Load(path string, lookup LookupEnv) (*Config, error) {
 	data, err := readFile(path)
 	if err != nil {
@@ -116,6 +145,16 @@ func Load(path string, lookup LookupEnv) (*Config, error) {
 		db := c.Enrichment.Database(k)
 		if db.Database, err = absolute(db.Database); err != nil {
 			return nil, err
+		}
+	}
+	if t := c.Server.TLS; t != nil {
+		for _, p := range []*string{&t.CertFile, &t.KeyFile, &t.ClientCAFile} {
+			if *p == "" {
+				continue
+			}
+			if *p, err = absolute(*p); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if socket, ok := strings.CutPrefix(c.Server.Listen, UnixPrefix); ok {
@@ -388,6 +427,10 @@ func (c *Config) decode(n *yaml.Node, v reflect.Value, path string, lookup Looku
 		}
 		v.Set(m)
 	case reflect.String:
+		if n.Kind == yaml.ScalarNode && n.Tag == "!!float" && v.Type() != expressionType {
+			// Such as min_version: 1.3, which YAML reads as a number.
+			return c.err(path, "expected a string; YAML reads this value as a number: write it in quotes")
+		}
 		if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
 			return c.err(path, "expected a string")
 		}

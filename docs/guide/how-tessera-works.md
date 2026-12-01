@@ -89,11 +89,11 @@ With [`metrics.custom`](../reference/configuration.md#metrics-custom), tessera a
 - The gRPC listener, at [`server.listen`](../reference/configuration.md#server-listen), answers Envoy's checks and the gRPC health checks ([gRPC API reference](../reference/grpc-api.md)).
 - The admin listener, at [`admin.listen`](../reference/configuration.md#admin-listen), serves `/livez`, `/readyz` and `/metrics` ([Admin endpoints](../reference/admin-endpoints.md)).
 
-Neither listener has authentication. Let only Envoy reach the gRPC listener, and only your probes and Prometheus reach the admin listener.
+Neither listener has authentication by default. Let only Envoy reach the gRPC listener, and only your probes and Prometheus reach the admin listener. With [`server.tls`](../reference/configuration.md#server-tls), the gRPC listener speaks TLS, and can require a client certificate from an authority that you choose ([Encrypt the connection with TLS](./connect-envoy.md#encrypt-the-connection-with-tls)).
 
 ### A decision reads memory only
 
-tessera loads the sets and the enrichment databases into memory before it opens its listeners ([Startup](../reference/cli.md#startup)). From then on, a decision reads only what tessera holds in memory. It touches no disk and no network, and never waits for standard output.
+tessera loads the sets and the enrichment databases into memory before it opens its listeners ([Startup](../reference/cli.md#startup)). From then on, a decision reads only what tessera holds in memory. It touches no disk and no network, and never waits for standard output. With [`server.tls`](../reference/configuration.md#server-tls), the TLS handshake of a new connection checks the certificate files, before any decision on that connection.
 
 The work that needs files or standard output runs in the background. So does the counting of the custom metrics, so that the response does not wait for it:
 

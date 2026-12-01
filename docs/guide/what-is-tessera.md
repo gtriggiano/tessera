@@ -49,14 +49,14 @@ The other top-level blocks of the file:
 | [`log`](../reference/configuration.md#log) | The log format and level, the decisions that write an event, and the fields of the event. | [Shape responses and logs](./responses-and-logs.md#log-the-decisions) |
 | [`secret_headers`](../reference/configuration.md#secret-headers) | The headers whose values tessera never writes. | [Shape responses and logs](./responses-and-logs.md#keep-secret-headers-out-of-the-logs) |
 | [`metrics`](../reference/configuration.md#metrics) | Custom metrics: counters of decisions with labels of your own. | [Count decisions with custom metrics](./custom-metrics.md) |
-| [`server`](../reference/configuration.md#server) | The gRPC listener that Envoy calls, its limits, and the shutdown. | [Deploy and shut down](./deployment.md) |
+| [`server`](../reference/configuration.md#server) | The gRPC listener that Envoy calls, its TLS, its limits, and the shutdown. | [Deploy and shut down](./deployment.md) |
 | [`admin`](../reference/configuration.md#admin) | The admin listener, for probes and metrics. | [Monitor with Prometheus](./monitoring.md) |
 
 [Configuration examples](../reference/examples.md) has complete files to start from.
 
 ## What it leaves to other tools
 
-- **Authentication.** tessera does not verify tokens, sessions or user certificates: Envoy has filters for that.
+- **Authentication.** tessera does not verify the tokens, sessions or certificates of users: Envoy has filters for that. Only the client certificate of Envoy itself, with [`server.tls.client_ca_file`](../reference/configuration.md#server-tls-client-ca-file).
 - **Rate limiting.** Envoy has a dedicated rate limit service.
 - **Request bodies.** tessera does not inspect them: it is not a web application firewall.
 - **Application permissions.** tessera decides on the origin and the shape of a request, not on what a user may do inside the application.

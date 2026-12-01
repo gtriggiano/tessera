@@ -44,7 +44,7 @@ Each event has a level: `debug`, `info`, `warn` or `error`. [`log.level`](./conf
 
 | Event | Level | When |
 | --- | --- | --- |
-| [`starting`](#starting) | `info` | `tessera serve` has read a valid configuration and loaded its sets and databases. |
+| [`starting`](#starting) | `info` | `tessera serve` has read a valid configuration and loaded its sets, its databases and its certificate. |
 | [`config_warning`](#config-warning) | `warn` | The configuration has a warning: one event for each, after `starting`. |
 | [`listening`](#listening) | `info` | Both listeners are open: one event for each. |
 | [`ready`](#ready) | `info` | tessera reports ready. |
@@ -59,6 +59,8 @@ Each event has a level: `debug`, `info`, `warn` or `error`. [`log.level`](./conf
 | [`set_available`](#set-available) | `info` | A set became available again. |
 | [`database_loaded`](#database-loaded) | `info` | A new copy of a database is in use: one event for each database at startup, after `set_loaded`, and one for each new database in its file. |
 | [`database_load_failed`](#database-load-failed) | `warn` | A check of the file of a database failed, and the copy in use stays. |
+| [`certificate_loaded`](#certificate-loaded) | `info` | A new certificate of the gRPC listener is in use: one event at startup, after `database_loaded`, and one for each new content of its files. |
+| [`certificate_load_failed`](#certificate-load-failed) | `warn` | A check of the files of the certificate failed, and the certificate in use stays. |
 | [`decision`](#decision) | `info` or `warn` | tessera decided a request, and [`log.decisions`](./configuration.md#log-decisions) selects it. |
 | [`decision_logs_dropped`](#decision-logs-dropped) | `warn` | `decision` events were dropped because their queue was full. |
 | [`evaluation_error`](#evaluation-error) | `warn` | Conditions of a rule could not be evaluated. |
@@ -83,7 +85,8 @@ The first event of `tessera serve`, written before any listener opens. It is the
 A configuration problem that does not make the file invalid:
 
 - a set, a database or the analysis of the user-agent header that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads;
-- a custom metric label whose value can be an attribute that clients choose (see [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels)).
+- a custom metric label whose value can be an attribute that clients choose (see [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels));
+- a certificate of [`server.tls`](./configuration.md#server-tls) that has expired, or that is not valid yet.
 
 `tessera serve` writes one event for each warning, in the order of the file, right after `starting`. [`tessera config validate`](./cli.md#tessera-config-validate) prints the same warnings.
 
@@ -94,8 +97,19 @@ ts=2026-11-22T10:15:00.124Z level=warn msg=config_warning key=metrics.custom.geo
 
 | Field | Value |
 | --- | --- |
-| `key` | The key of the configuration that the warning is about, such as `sets.office`, `enrichment.asn`, `enrichment.user_agent` or `metrics.custom.geo_decisions.labels.host`. |
-| `warning` | The problem: `the set is not used by any rule, upstream header, decision field or custom metric`, `the database is not used by any rule, upstream header, decision field or custom metric`, `the enrichment is not used by any rule, upstream header, decision field or custom metric`, or `the label reads <attribute>, whose values clients choose: only max_series bounds its series`, where `<attribute>` is the attribute, such as `request.host`, and `request.headers` for a header. It never repeats a configured value. The text is the current wording: it is not part of the [public interface](./versioning.md#public-interface), and a minor release can change it. |
+| `key` | The key of the configuration that the warning is about, such as `sets.office`, `enrichment.asn`, `enrichment.user_agent`, `metrics.custom.geo_decisions.labels.host` or `server.tls.cert_file`. |
+| `warning` | The problem, one of the list below. It never repeats a configured value. |
+
+The problems are:
+
+- `the set is not used by any rule, upstream header, decision field or custom metric`;
+- `the database is not used by any rule, upstream header, decision field or custom metric`;
+- `the enrichment is not used by any rule, upstream header, decision field or custom metric`;
+- `the label reads <attribute>, whose values clients choose: only max_series bounds its series`, where `<attribute>` is the attribute, such as `request.host`, and `request.headers` for a header;
+- `the certificate has expired`;
+- `the certificate is not valid yet`.
+
+The text of a problem is the current wording: it is not part of the [public interface](./versioning.md#public-interface), and a minor release can change it.
 
 ### `listening`
 
@@ -250,6 +264,32 @@ ts=2026-11-22T10:20:00.125Z level=warn msg=database_load_failed database=geo err
 | `database` | `geo` or `asn`. |
 | `error` | The problem, one of those that [`enrichment.geo.database`](./configuration.md#enrichment-geo-database) lists. It never repeats the content of the file or its path. |
 
+### `certificate_loaded`
+
+A new certificate of the gRPC listener is in use, with [`server.tls`](./configuration.md#server-tls). tessera writes one at startup, after the [`database_loaded`](#database-loaded) events and before `listening`. Then it writes one each time a new connection finds new valid content in the files of `server.tls`. The new content replaces the certificate, the key or the client certificate authorities in use. Files whose content equals the content in use write no event.
+
+```text
+ts=2026-11-22T10:15:00.125Z level=info msg=certificate_loaded not_after=2027-01-15T08:00:00Z duration_ms=0.412
+```
+
+| Field | Value |
+| --- | --- |
+| `not_after` | The expiry of the certificate, in RFC 3339 and UTC: [`tessera_tls_certificate_not_after_timestamp_seconds`](./metrics.md#tessera-tls-certificate-not-after-timestamp-seconds) has the same time. A new file of client certificate authorities alone writes the same time again. |
+| `duration_ms` | The time of the load, in milliseconds with the precision of a microsecond, as in [`decision`](#decision). It runs from the check of the files to the new certificate in use. |
+
+### `certificate_load_failed`
+
+A check of the files of [`server.tls`](./configuration.md#server-tls), in the handshake of a new connection, failed: a file is missing, cannot be read, or has invalid content. The certificate, the key and the client certificate authorities in use stay. tessera writes the event once for each new failure, as [`set_load_failed`](#set-load-failed) does for a set: when the version of the files or the error differs from the previous failure. A check that fails again in the same way writes no event. Files that are missing or invalid when tessera starts write no event: tessera does not start.
+
+```text
+ts=2026-11-22T10:20:00.125Z level=warn msg=certificate_load_failed key=server.tls.key_file error="the private key does not match the certificate"
+```
+
+| Field | Value |
+| --- | --- |
+| `key` | The key of the file at fault: `server.tls.cert_file`, `server.tls.key_file` or `server.tls.client_ca_file`. |
+| `error` | The problem, one of those that [`server.tls.cert_file`](./configuration.md#server-tls-cert-file) and [`server.tls.key_file`](./configuration.md#server-tls-key-file) list. It never repeats the content of the file or its path. |
+
 ### `decision`
 
 tessera decided a request. [`log.decisions`](./configuration.md#log-decisions) selects the decisions that have an event: by default, the denials, and the allows in which a rule in `audit` mode with `action: deny` matched. The level is `info` when `action` is `allow`, and `warn` when it is `deny`, also when `policy.mode: audit` did not enforce the denial; [`log.level`](./configuration.md#log-level) applies.
@@ -372,4 +412,5 @@ Outside a rule condition, the event has an empty `rule`. tessera writes the firs
 
 - The query of a request, and the values of its [secret headers](./configuration.md#secret-headers): `authorization`, `proxy-authorization`, `cookie` and those of `secret_headers`. A [decision field](./configuration.md#log-decision-fields) cannot read them. What tessera derives from a secret header, such as the attributes of `ua`, is not secret (see [`secret_headers`](./configuration.md#secret-headers)).
 - The other headers of a request, but `x-request-id`, which is `request_id`, unless a decision field reads them.
-- Configuration values, except the path of the configuration file, the addresses of the listeners, the keys that `config_warning` names, the names of the rules, of the sets, of the decision fields and of the custom metrics, and the types of the sets. The names of `secret_headers` and of `upstream.headers` are never logged. The value of a decision field is not a configuration value: it is what its expression computes for the request.
+- The paths and the content of the files of [`server.tls`](./configuration.md#server-tls).
+- Configuration values, except the path of the configuration file, the addresses of the listeners, the keys that `config_warning` and `certificate_load_failed` name, the names of the rules, of the sets, of the decision fields and of the custom metrics, and the types of the sets. The names of `secret_headers` and of `upstream.headers` are never logged. The value of a decision field is not a configuration value: it is what its expression computes for the request.

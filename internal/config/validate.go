@@ -41,6 +41,11 @@ func (c *Config) validate() error {
 	if s.ShutdownTimeout <= 0 {
 		return c.err("server.shutdown_timeout", "must be positive")
 	}
+	if s.TLS != nil {
+		if err := c.validateTLS(s.TLS); err != nil {
+			return err
+		}
+	}
 	if !validListener(c.Admin.Listen) {
 		return c.err("admin.listen", "expected host:port")
 	}
@@ -81,6 +86,37 @@ func (c *Config) validate() error {
 		return err
 	}
 	return c.validatePolicy()
+}
+
+// validateTLS checks server.tls. Its files are not read here: their loader
+// reports their errors with ErrorAt. An empty client_ca_file is an error
+// rather than no client certificate, so that a variable set to the empty
+// string cannot turn the check of the client certificates off.
+func (c *Config) validateTLS(t *TLS) error {
+	for _, f := range []struct {
+		key, path string
+		required  bool
+	}{
+		{"server.tls.cert_file", t.CertFile, true},
+		{"server.tls.key_file", t.KeyFile, true},
+		{"server.tls.client_ca_file", t.ClientCAFile, false},
+	} {
+		switch {
+		case !c.present(f.key) && f.required:
+			return c.err(f.key, "required")
+		case !c.present(f.key):
+		case f.path == "":
+			return c.err(f.key, "must not be empty")
+		case !printable(f.path):
+			return c.err(f.key, "expected a path")
+		}
+	}
+	switch t.MinVersion {
+	case TLSVersion12, TLSVersion13:
+	default:
+		return c.err("server.tls.min_version", `expected "1.2" or "1.3"`)
+	}
+	return nil
 }
 
 // decisionFieldNameRE is the form of the name of a decision field.

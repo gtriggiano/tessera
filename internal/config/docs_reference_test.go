@@ -21,9 +21,10 @@ import (
 // "**Default:**" line and, when validation narrows the type, an "**Allowed:**"
 // line. The default is a YAML literal in backticks, the word required when
 // omitting the key is an error at its path, the word none for an optional
-// block, which is absent unless the file writes it, or "required when `<key>`
-// is `<value>`" when omitting it is an error at its path once the other key
-// has that value. Such a key is checked with the other key set to its value. A
+// block, which is absent unless the file writes it, and for a key that is
+// absent unless the file writes it, without a default (absent in
+// jsonSchemaNotes), or "required when `<key>` is `<value>`" when omitting it
+// is an error at its path once the other key has that value. Such a key is checked with the other key set to its value. A
 // key that takes the value of another when omitted has the default
 // "inherited from `<key>`", checked with the other key set to a value that is
 // not its default. One of two keys that are each "required unless `<key>` is
@@ -41,7 +42,8 @@ import (
 // An allowed line that starts with one of these forms is checked against
 // Parse; any text may follow a form after "; ":
 //
-//	`a`, `b` or `c`           exactly these values load
+//	`a`, `b` or `c`           exactly these values load: YAML literals,
+//	                          so that `"1.2"` is the string 1.2
 //	`1` to `3`                the bounds load, their neighbors do not
 //	positive                  zero is rejected
 //	zero or positive          zero loads
@@ -105,6 +107,7 @@ var referenceBlocks = map[string]string{
 	"enrichment.asn": "{database: reference.mmdb}",
 	// No key is required: the block is empty.
 	"enrichment.user_agent": "{}",
+	"server.tls":            "{cert_file: reference.pem, key_file: reference.key}",
 }
 
 type schemaKey struct {
@@ -204,6 +207,9 @@ func TestDocsConfigReference(t *testing.T) {
 		}
 		if entry.from != jsonSchemaNotes[key.path].inherited {
 			t.Errorf("%s:%d: %s: documented as inherited from %q, but the JSON Schema (jsonSchemaNotes) has %q", referencePage, entry.line, key.path, entry.from, jsonSchemaNotes[key.path].inherited)
+		}
+		if jsonSchemaNotes[key.path].absent && !entry.absent {
+			t.Errorf("%s:%d: %s: documented with a default, but the JSON Schema (jsonSchemaNotes) has it absent by default: write **Default:** none", referencePage, entry.line, key.path)
 		}
 		if entry.unless != jsonSchemaNotes[key.path].requiredUnless {
 			t.Errorf("%s:%d: %s: documented as required unless %q is set, but the JSON Schema (jsonSchemaNotes) has %q", referencePage, entry.line, key.path, entry.unless, jsonSchemaNotes[key.path].requiredUnless)
@@ -450,12 +456,20 @@ func checkDefault(t *testing.T, path string, entry referenceEntry) {
 }
 
 // checkAbsent checks an optional block: omitting it leaves it absent, and
-// its minimal block loads.
+// its minimal block loads. It checks a key that is absent by default, which
+// is not a block, too: omitting it loads, with its zero value.
 func checkAbsent(t *testing.T, key schemaKey, entry referenceEntry) {
 	t.Helper()
 	at := fmt.Sprintf("%s:%d: %s", referencePage, entry.line, key.path)
+	if key.typ.Kind() != reflect.Pointer && jsonSchemaNotes[key.path].absent {
+		omitted, err := Parse(referenceVariant(t, entry.base(t), key.path, nil), nil)
+		if err != nil || !valueAt(omitted, key.path).IsZero() {
+			t.Errorf("%s: documented as absent by default, but omitting it gives %v, %v", at, err, err == nil && !valueAt(omitted, key.path).IsZero())
+		}
+		return
+	}
 	if key.typ.Kind() != reflect.Pointer || referenceBlocks[key.path] == "" {
-		t.Errorf("%s: none is the default of an optional block, with a minimal block in referenceBlocks", at)
+		t.Errorf("%s: none is the default of an optional block, with a minimal block in referenceBlocks, or of a key absent by default in jsonSchemaNotes", at)
 		return
 	}
 	omitted, err := Parse(referenceVariant(t, entry.base(t), key.path, nil), nil)
@@ -596,7 +610,13 @@ func checkAllowed(t *testing.T, key schemaKey, entry referenceEntry, documented 
 		var values []string
 		if listed {
 			for _, m := range codeRE.FindAllStringSubmatch(form, -1) {
-				values = append(values, m[1])
+				// A YAML literal: `"1.2"` is the string 1.2.
+				value, err := yamlValue(m[1])
+				if err != nil || value.Kind != yaml.ScalarNode {
+					t.Errorf("%s: the allowed value `%s` is not a YAML scalar", at, m[1])
+					continue
+				}
+				values = append(values, value.Value)
 			}
 		}
 		if !slices.Equal(values, enum) {

@@ -62,6 +62,7 @@ A change also updates every documentation page that states its facts: the rows b
 | The bot names reference or the program that writes it (`internal/botnames/`) | `make check`, then `make docs-build` and `make docs-check` |
 | The custom metrics: their evaluation (`internal/engine/`), their queue, workers, series, ceiling or support metrics (`internal/custommetrics/`), their events (`internal/telemetry/`) or their wiring in `serve` (`internal/app/`) | `make check`, `make bench` before and after, and `make test-e2e` when Docker is available; then update `metrics` in `docs/reference/configuration.md`, Custom metrics in `docs/reference/metrics.md` and in `docs/reference/expressions.md`, `docs/reference/logs.md`, `docs/reference/failure-modes.md`, `docs/guide/custom-metrics.md` and the custom metric alerts of `docs/guide/monitoring.md`, and run `make docs-build` and `make docs-check` |
 | How the upstream headers or the decision fields are computed or sent (`internal/engine/`, `internal/extauthz/`, `internal/telemetry/`) | `make check`, and `make test-e2e` when Docker is available, then update `upstream.headers` and `log.decision_fields` in `docs/reference/configuration.md`, `docs/reference/expressions.md`, `docs/reference/grpc-api.md`, `docs/reference/logs.md`, `docs/guide/responses-and-logs.md` and `docs/guide/troubleshooting.md`, and run `make docs-build` and `make docs-check` |
+| The TLS of the gRPC listener: `server.tls`, the reading and the checks of its files (`internal/app/`), the TLS server and its failed handshakes (`internal/extauthz/`) | `make check`, and `make test-e2e` when Docker is available; then update `server.tls` in `docs/reference/configuration.md`, `docs/reference/grpc-api.md`, the TLS metrics in `docs/reference/metrics.md`, the certificate events in `docs/reference/logs.md`, `docs/reference/failure-modes.md`, `docs/guide/connect-envoy.md`, `docs/guide/deployment.md`, the TLS alerts of `docs/guide/monitoring.md` and `docs/guide/troubleshooting.md`, and run `make docs-build` and `make docs-check` |
 | The example data of `internal/mmdbtest/` | `go test ./internal/config -run TestExampleDatabases -update` to regenerate the databases of `docs/examples/`, then `make check` |
 | The expression language: an attribute, a function, a type or a limit in `internal/expr/` | `make check`, then update `docs/reference/expressions.md` and run `make docs-build` and `make docs-check` |
 | An update of `cel.dev/cel-go`, or what an expression costs: the revision of the cost model of CEL, or the cost of a call that tessera evaluates in place of the interpreter of cel-go (`internal/expr/`) | `make check`: `TestCosts`, `TestCostLimitBoundary` and `TestCostModelRevision` fail when the cost of a condition or the pinned revision 1 changes, which tessera adopts only deliberately, as a change of the expression language (what to do: [CONTRIBUTING.md § Dependabot](CONTRIBUTING.md#dependabot)), with `docs/reference/expressions.md`, `make docs-build` and `make docs-check`; then `make bench`, before and after |
@@ -87,8 +88,8 @@ Report a check you could not run, and why, instead of skipping it silently.
 cmd/tessera/            Entry point
 internal/cli/           Commands: serve, eval, help, version (text or --output json), config validate|print
 internal/config/        The configuration file: types, defaults, strict reading, checks, printing, JSON Schema
-internal/app/           serve: builds the components, opens the listeners, shuts down on a signal
-internal/extauthz/      Adapter between Envoy and tessera: gRPC Check and health services, upstream headers; the only importer of Envoy types
+internal/app/           serve: builds the components, opens the listeners, shuts down on a signal; the certificate of server.tls, checked at each new connection
+internal/extauthz/      Adapter between Envoy and tessera: gRPC Check and health services, upstream headers, TLS and its failed handshakes; the only importer of Envoy types
 internal/request/       The request that tessera decides, independent of Envoy, and its client address
 internal/expr/          Expression environment: CEL types, request, client, sets, geo, asn, ua and decision attributes, address and set functions, limits, the reads of decision fields and custom metrics, the label heuristic
 internal/engine/        Decides a request with the ordered rules of the policy, on one snapshot of the sets and one of the databases; upstream headers, decision fields, evaluation of the custom metrics
@@ -97,12 +98,13 @@ internal/area/          The polygons of an area set: strict streaming GeoJSON re
 internal/enrichment/    MMDB databases of geo and asn: strict reading from a buffer, typed records, lookups, the store of snapshots
 internal/useragent/     The analysis of the user-agent header that ua reads: the names of browsers, operating systems and bots, the bounded cache
 internal/botnames/      Documentation only: the program that writes the bot names reference at make docs-build and make docs-dev; not in the binary
-internal/source/        Reads a set or a database from a file, with the identity of what it read; the refreshers that keep them up to date
+internal/source/        Reads a set or a database from a file, with the identity of what it read, and the identity of a file; the refreshers that keep them up to date
 internal/admin/         Admin listener: /livez, /readyz, /metrics
 internal/metrics/       Prometheus metrics on a private registry; test against docs/reference/metrics.md
 internal/custommetrics/ Custom metrics of metrics.custom: queue and workers, series with their ceiling, collector with the support metrics
 internal/telemetry/     Log events, in logfmt or JSON; the decision event and its fields, its queue, and the rate-limited reports
 internal/mmdbtest/      Tests only: a writer of MMDB databases, databases of example data, and databases as large as GeoLite2 for the benchmarks
+internal/tlstest/       Tests only: certificate authorities, certificates and keys generated for the tests, never committed
 internal/e2e/           Tests only, build tag e2e: Envoy, a tessera image and an upstream in Docker
 internal/release/       Tests only: version references in README.md and the docs
 internal/agentdocs/     Tests only: consistency of this file, CLAUDE.md and the skills
