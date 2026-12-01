@@ -6,24 +6,125 @@
   </picture>
 </p>
 
-[![CI](https://github.com/gtriggiano/tessera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gtriggiano/tessera/actions/workflows/ci.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/gtriggiano/tessera/badge)](https://scorecard.dev/viewer/?uri=github.com/gtriggiano/tessera)
+[![Latest release](https://img.shields.io/github/v/release/gtriggiano/tessera?sort=semver)](https://github.com/gtriggiano/tessera/releases/latest) [![CI](https://github.com/gtriggiano/tessera/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gtriggiano/tessera/actions/workflows/ci.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/gtriggiano/tessera/badge)](https://scorecard.dev/viewer/?uri=github.com/gtriggiano/tessera)
 
-**tessera** will be an external authorization service for [Envoy](https://www.envoyproxy.io/).
+**tessera** is an external authorization service for [Envoy](https://www.envoyproxy.io/).
 
-## Status
+Envoy asks it about each HTTP request through the `ext_authz` filter, and tessera allows or denies the request with ordered rules declared in one YAML file. A rule reads who sends the request (address, network, location, client software) and what it asks for (host, method, path, headers).
 
-tessera is in development and has no release yet. `tessera serve` answers Envoy's external authorization requests with ordered rules, written in the Common Expression Language (CEL), on the host, method, path and headers of each request, on the client address, on the location and autonomous system that it derives from the client address with MaxMind DB files, on the client software that it recognizes in the `user-agent` header, such as the browser, the kind of device or a bot, and on sets of networks, AS numbers or strings written in the configuration or read from local files, or of geographic areas read from GeoJSON files; it reloads those files when they change. It can add headers of its own to the requests that it allows, logs the decisions, and serves health checks and Prometheus metrics, with counters of the decisions that you define, on a separate admin listener. `tessera eval` shows how the rules decide a request.
+tessera is a single Go binary, with a gRPC listener for Envoy and a separate admin listener for health checks and Prometheus metrics.
+
+## Features
+
+- Ordered `allow` and `deny` rules whose conditions are [CEL](https://cel.dev/) expressions on the request and on the client address. The first rule that matches decides, and a required default action decides the rest.
+- The country, city, location and autonomous system of the client address, from MaxMind DB files, and the browser, operating system, device or bot that the `user-agent` header names.
+- Sets of networks, AS numbers, strings or geographic areas, written in the configuration or read from local files. tessera replaces a set or a database when its file changes, without a restart.
+- Decisions that read memory only and fail closed: a condition that cannot be evaluated never allows a request, and every resource has a configured ceiling.
+- Audit mode for a rule or for the whole policy, and `tessera eval`, which shows rule by rule how a request is decided, without Envoy.
+- A status, body and headers of your choice for denied requests, and headers of your own on the requests that Envoy sends on, such as the client's country.
+- logfmt or JSON log events for the decisions you select, Prometheus metrics with counters that you define, liveness and readiness endpoints, and a graceful shutdown on SIGINT or SIGTERM.
+
+## Quickstart
+
+Save this policy as `config.yaml`. It keeps AI crawlers out of a site, hides the admin pages outside the office network, and lets anyone read the public site. tessera tries the rules in order, and the first one that matches decides:
+
+```yaml
+enrichment:
+  user_agent: {}
+
+sets:
+  office:
+    type: cidr
+    values:
+      - 203.0.113.0/24
+      - 2001:db8:cafe::/48
+
+policy:
+  default_action: deny
+  rules:
+    - name: ai-crawlers
+      description: AI crawlers stay out of the site.
+      action: deny
+      when: ua.is_bot && ua.bot.name in ["OpenAI GPT", "Claude Bot", "CCBot", "Perplexity Bot"]
+      response:
+        status: 403
+        body: No AI crawlers, please.
+
+    - name: admin
+      description: The admin pages, from the office only.
+      action: deny
+      when: request.path.startsWith("/admin") && !sets.office.contains(client.ip)
+      response:
+        status: 404
+
+    - name: public-site
+      description: The public site, read only.
+      action: allow
+      when: request.host == "www.example.com" && request.method in ["GET", "HEAD"]
+```
+
+Run tessera from its container image, with `config.yaml` mounted where the image reads it:
+
+<!-- x-release-please-start-version -->
+```sh
+alias tessera='docker run --rm -v "$PWD/config.yaml:/etc/tessera/config.yaml:ro" ghcr.io/gtriggiano/tessera:0.0.0'
+```
+<!-- x-release-please-end -->
+
+Check the configuration:
+
+```sh
+tessera config validate
+```
+
+```text
+configuration valid
+```
+
+Then ask tessera how it decides a request, without Envoy. A request from GPTBot, OpenAI's crawler, gets the 403 of the first rule:
+
+```sh
+tessera eval --host www.example.com --path /docs \
+  --header 'user-agent: Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)'
+```
+
+```text
+ua.bot.name  "OpenAI GPT"
+ua.is_bot    true
+
+ai-crawlers  true -> deny  AI crawlers stay out of the site.
+
+decision: deny (rule ai-crawlers, reason rule)
+response: status 403
+```
+
+A browser that asks for the admin pages from outside the office gets a 404:
+
+```sh
+tessera eval --ip 192.0.2.10 --host www.example.com --path /admin/users
+```
+
+```text
+client.ip     192.0.2.10
+request.path  "/admin/users"
+ua.bot.name   ""
+ua.is_bot     false
+
+ai-crawlers  false         AI crawlers stay out of the site.
+admin        true -> deny  The admin pages, from the office only.
+
+decision: deny (rule admin, reason rule)
+response: status 404
+```
+
+From the office, with `--ip 203.0.113.7`, the same request reaches the last rule: `decision: allow (rule public-site, reason rule)`.
+
+In production, `tessera serve` answers the `ext_authz` filter of Envoy. The [quickstart guide](https://gtriggiano.github.io/tessera/guide/quickstart.html) runs both with Docker Compose, the [installation guide](https://gtriggiano.github.io/tessera/guide/installation.html) covers the release binaries for Linux and macOS, and the [documentation](https://gtriggiano.github.io/tessera/) covers the rest.
 
 ## Development
 
-You need Go, at the version in [`go.mod`](go.mod), and a C compiler for the race detector. Inside a Git work tree, `make check` checks formatting and modules, runs `go vet` and the tests with the race detector, and builds the binary; `make build` builds `bin/tessera`. `make ci` adds the vulnerability scan, the workflow lint, and the build and checks of the documentation, as CI does. `make test-e2e` needs Docker: it runs tessera with Envoy and a test upstream. `make bench` measures a decision, the sets, the areas, the databases and the analysis of the user-agent header.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the requirements, the checks, the documentation rules and the format of pull request titles, and [RELEASING.md](RELEASING.md) for the release process.
-
-## Documentation
-
-The documentation sources are in [`docs/`](docs/), as a site built with [VitePress](https://vitepress.dev/). To preview it, run `make docs-install` once, then `make docs-dev`, or `make docs-build` followed by `make docs-preview` for the production build. `make docs-build` needs Node.js at the version in [`docs/.node-version`](docs/.node-version), and `make docs-check` also needs Google Chrome.
+You need Go, at the version in [`go.mod`](go.mod), and on Linux and Windows a C compiler for the race detector. `make check` is the gate for every change: formatting, modules, `go vet`, the tests with the race detector, and the build. See [CONTRIBUTING.md](CONTRIBUTING.md) for the requirements, the checks, the documentation rules and the format of pull request titles, and [RELEASING.md](RELEASING.md) for the release process. Report a vulnerability as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 
-tessera is released under the [Apache License 2.0](LICENSE). The copyright notice is in [NOTICE](NOTICE).
+tessera is released under the [Apache License 2.0](LICENSE). The copyright notice is in [NOTICE](NOTICE). The licenses and notices of the third-party software built into the binary are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES), which the release archives and the container image contain too.

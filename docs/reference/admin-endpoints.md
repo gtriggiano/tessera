@@ -4,7 +4,7 @@ description: "The admin listener of tessera serve: liveness, readiness and metri
 
 # Admin endpoints reference
 
-`tessera serve` runs a second listener, the admin listener, for liveness, readiness and metrics. It listens on [`admin.listen`](./configuration.md#admin-listen), `:9090` by default, and serves cleartext HTTP/1.1: no TLS and no HTTP/2. This page lists its routes, their responses and its fixed limits. The admin endpoints and their responses are part of the [public interface](./versioning.md#public-interface) of **tessera**.
+`tessera serve` runs a second listener, the admin listener, for liveness, readiness and metrics. It listens on [`admin.listen`](./configuration.md#admin-listen), `:9090` by default, and serves cleartext HTTP/1.1, without TLS or HTTP/2. This page lists its routes, their responses and its fixed limits. The routes and their responses are part of the [public interface](./versioning.md#public-interface) of **tessera**.
 
 ::: danger Keep the admin listener private
 The admin endpoints have no authentication. Anyone who reaches them can read your metrics and watch readiness. Bind `admin.listen` to loopback or to a private network, restrict access to it with your network controls, and never expose it to the internet.
@@ -69,7 +69,7 @@ Vary: Accept
 Vary: Accept-Encoding
 ```
 
-If the metrics cannot be gathered, the endpoint answers 500 Internal Server Error. The [metrics reference](./metrics.md) lists every metric of tessera's own, and describes the [custom metrics](./metrics.md#custom-metrics) that the configuration defines, whose series concurrent scrapes collect one at a time.
+If the metrics cannot be gathered, the endpoint answers 500 Internal Server Error. The [metrics reference](./metrics.md) lists every built-in metric, and describes the [custom metrics](./metrics.md#custom-metrics) that the configuration defines, whose series concurrent scrapes collect one at a time.
 
 ## Fixed limits
 

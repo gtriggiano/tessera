@@ -15,7 +15,7 @@ The **tessera** binary has a command that answers Envoy's authorization requests
 | [`tessera version`](#tessera-version) | Print build information |
 | [`tessera`, `tessera help`](#tessera-and-tessera-help) | Print help |
 
-Only `tessera serve` opens sockets. `tessera config print` reads one file, the configuration; `tessera serve`, `tessera eval` and `tessera config validate` read the files of its [sets](./configuration.md#sets) and of its [databases](./configuration.md#enrichment) too.
+Only `tessera serve` opens sockets. `tessera config print` reads one file, the configuration. `tessera serve`, `tessera eval` and `tessera config validate` also read its [set](./configuration.md#sets) and [database](./configuration.md#enrichment) files.
 
 ## Synopsis
 
@@ -39,6 +39,8 @@ tessera [--help]
 | `--output <format>` | `version`, `eval` | `text` (default) or `json`. |
 | `-h`, `--help` | Every command | Print the command's help and exit with status 0. |
 
+The other flags of `tessera eval` describe the request and replace sets: see [The request](#the-request) and [Sets](#sets).
+
 Only `tessera help` takes positional arguments: the name of a command. An extra argument, including an unknown command name after `tessera` or `tessera config`, fails with `unexpected arguments; see --help`; an unknown flag, or a flag without its value, fails with `invalid command flags; see --help`. Both exit with status 2. Error messages do not repeat the offending argument, which could be a credential pasted by mistake.
 
 ### Configuration file
@@ -48,7 +50,7 @@ Only `tessera help` takes positional arguments: the name of a command. An extra 
 1. the one named by `--config`, when the flag is present;
 2. otherwise, the one named by the `TESSERA_CONFIG` environment variable, when it is set.
 
-With neither, the command fails with `no configuration file; use --config or TESSERA_CONFIG`. An empty value fails with `configuration file path must not be empty`. A path that is missing, unreadable or not a regular file, such as a directory or a named pipe, is an error too, and so is an invalid configuration. No other location is searched. The [configuration reference](./configuration.md#loading) describes how the file is read and checked.
+With neither, the command fails with `no configuration file; use --config or TESSERA_CONFIG`. An empty value fails with `configuration file path must not be empty`. A path that is missing, unreadable or not a regular file, such as a directory or a named pipe, is an error too, and so is an invalid configuration. No other location is searched. The [container image](./container-image.md) sets `TESSERA_CONFIG` to `/etc/tessera/config.yaml`, so a command run in it reads that file without `--config`. The [configuration reference](./configuration.md#loading) describes how the file is read and checked.
 
 ### Output streams
 
@@ -80,7 +82,7 @@ Answers Envoy's external authorization requests on the gRPC listener, at [`serve
 1. Reads the [selected file](#configuration-file) and checks it like `tessera config validate`, loads every [set](./configuration.md#sets), reading its file when it has one, and reads every [database](./configuration.md#enrichment). An error here, an invalid set or database included, prints `tessera: <message>` and exits with status 2, before anything opens.
 2. Logs [`starting`](./logs.md#starting), then a [`config_warning`](./logs.md#config-warning) for each warning of the configuration, then a [`set_loaded`](./logs.md#set-loaded) for each set and a [`database_loaded`](./logs.md#database-loaded) for each database.
 3. Opens the gRPC listener, then the admin listener, within 10 seconds for both, the time to resolve their host names included. If one cannot open, or does not open in time, the other is closed, [`startup_failed`](./logs.md#startup-failed) is logged and the exit status is 1. A signal stops a listener that is still resolving its host name in the same way.
-4. Logs [`listening`](./logs.md#listening) for each listener, reports ready, on `/readyz` and through the gRPC health service, logs [`ready`](./logs.md#ready), starts checking the file of each set every [`sets.<name>.refresh`](./configuration.md#sets-name-refresh) and the file of each database every [`enrichment.geo.refresh`](./configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](./configuration.md#enrichment-asn-refresh), and starts answering.
+4. Logs [`listening`](./logs.md#listening) for each listener, reports ready, on `/readyz` and through the gRPC health service, logs [`ready`](./logs.md#ready), starts checking each set file every [`sets.<name>.refresh`](./configuration.md#sets-name-refresh) and each database file every [`enrichment.geo.refresh`](./configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](./configuration.md#enrichment-asn-refresh), and starts answering.
 
 ### Output
 
@@ -93,7 +95,7 @@ SIGTERM or SIGINT starts a graceful shutdown:
 1. [`shutdown_started`](./logs.md#shutdown-started) is logged. `/readyz` answers 503 and the gRPC health service `NOT_SERVING`, and [`not_ready`](./logs.md#not-ready) is logged.
 2. For [`server.drain_delay`](./configuration.md#server-drain-delay), both listeners keep answering as before, so that Envoy and the orchestrator see the change and stop sending requests.
 3. The gRPC listener closes, every client is asked to close its connection, and the calls in progress finish, for at most [`server.shutdown_timeout`](./configuration.md#server-shutdown-timeout). A connection whose client has sent nothing is closed at once.
-4. The [custom metrics](./metrics.md#when-tessera-counts) stop counting: the decisions still in their queue are not counted. The checks of the files of the sets and of the databases stop, within the same deadline. A check in progress is cut short, and changes nothing.
+4. The [custom metrics](./metrics.md#when-tessera-counts) stop counting: the decisions still in their queue are not counted. The checks of the set and database files stop, within the same deadline. A check in progress is cut short, and changes nothing.
 5. The admin listener closes, within the same deadline. A connection that has not sent a request is closed at once.
 6. The [`decision`](./logs.md#decision) events still in their [queue](./logs.md#the-queue-of-decision-events) are written, within the same deadline.
 7. [`shutdown_complete`](./logs.md#shutdown-complete) is logged with `outcome=drained`.
@@ -117,7 +119,15 @@ Give the orchestrator a grace period longer than `server.drain_delay` plus `serv
 
 ## `tessera eval`
 
-Shows how the policy of a configuration decides a request that the flags describe, without Envoy: the attributes that the rules read, the outcome of each rule up to the one that decides, the decision, the [upstream headers](#upstream-headers) of a request that Envoy sends on, and the series that each [custom metric](#custom-metrics) counts the decision in. It loads the [sets](#sets) and the [enrichments](#enrichments) as `tessera serve` does, writes no [log event](./logs.md), changes no [metric](./metrics.md), and opens no socket.
+Shows how the policy of a configuration decides a request that the flags describe, without Envoy. It prints:
+
+- the attributes that the rules read;
+- the outcome of each rule, up to the one that decides;
+- the decision;
+- the [upstream headers](#upstream-headers) of a request that Envoy sends on;
+- the series that each [custom metric](#custom-metrics) counts the decision in.
+
+It loads the [sets](#sets) and the [enrichments](#enrichments) as `tessera serve` does, writes no [log event](./logs.md), changes no [metric](./metrics.md), and opens no socket.
 
 With the configuration of [A complete example](../guide/policy-rules.md#a-complete-example), in a file named `rules.yaml`:
 
@@ -341,7 +351,7 @@ decision: deny (rule old-safari, reason rule)
 response: status 400
 ```
 
-A script, with `--output json`:
+A request from `curl`, with `--output json`:
 
 ```sh
 tessera eval --config user-agent.yaml --path /checkout/pay --header 'user-agent: curl/8.7.1' --output json
@@ -488,11 +498,28 @@ tessera eval --config custom-metrics.yaml --ip 198.51.100.7 --host api.example.c
 
 The text output has three blocks, a fourth for the upstream headers, and a last one for the custom metrics:
 
-1. **The attributes** that the conditions of the rules evaluated read, sorted by name, with their values: a string in double quotes; `client.ip`, a bool and an integer without them; a number without them, always with a decimal point, as a CEL `double` literal has one: `52.0`, not `52`, also inside an object; an object or a list of [`geo`](./expressions.md#geo), or an object of [`ua`](./expressions.md#ua), that a rule reads whole, such as `geo.location` in `has(geo.location)`, `geo.subdivisions` in `exists` or `ua.browser` in `ua.browser == ua.browser`, as a CEL literal without quotes around it, its strings in double quotes: `{code: "IT", name: "Italy", in_eu: true}` for `geo.country`, `{code: "EU", name: "Europe"}` for `geo.continent`, `{lat: 41.8919, lon: 12.5113}` for `geo.location`, `[{code: "62", name: "Lazio"}, {code: "RM", name: "Rome"}]` or `[]` for `geo.subdivisions`, `{detected: true, name: "Chrome", version: "131.0.6778", major: 131, minor: 0}` for `ua.browser`, `{detected: true, name: "Windows", version: "10.0.0", major: 10, minor: 0}` for `ua.os`, and `{name: "", description: ""}` for `ua.bot` of a client that is not a bot; and `missing` for an attribute or a header that the request does not have. A field of an object shows under its own name, such as `geo.country.code` or `ua.browser.name`, and a read of an item of `geo.subdivisions`, such as `geo.subdivisions[0].code`, shows the whole list. An attribute of `geo` or `asn` is `missing` without a client address, or when tessera cannot read the record of the address in the database, and `geo.location` and its coordinates are `missing` for a record without a location. An attribute of `ua` is `missing` only when tessera fails while it analyzes the header. A rule that reads the whole map `request.headers`, such as with `exists`, shows every header. The values of the [secret headers](./configuration.md#secret-headers) are shown as `[REDACTED]`.
-2. **The rules**, in order, up to the one that decides, each with the outcome of its condition: `true`, `false`, or `indeterminate` followed by its cause (`client_ip_missing`, `expression`, `panic`, `set_unavailable` or `database_error`), then `-> allow` or `-> deny` for the rule that decides, or `(audit)` for a rule in `audit` mode, then its description, on one line.
+1. **The attributes** that the conditions of the rules evaluated read, sorted by name, with their values:
+   - a string in double quotes;
+   - `client.ip`, a bool and an integer without quotes;
+   - a number without quotes, always with a decimal point, as a CEL `double` literal has one: `52.0`, not `52`, also inside an object;
+   - an object or a list of [`geo`](./expressions.md#geo), or an object of [`ua`](./expressions.md#ua), that a rule reads whole, as a CEL literal without quotes around it, with its strings in double quotes. A rule reads one whole in `has(geo.location)`, in `geo.subdivisions` with `exists`, or in `ua.browser == ua.browser`. For example:
+     - `{code: "IT", name: "Italy", in_eu: true}` for `geo.country`;
+     - `{code: "EU", name: "Europe"}` for `geo.continent`;
+     - `{lat: 41.8919, lon: 12.5113}` for `geo.location`;
+     - `[{code: "62", name: "Lazio"}, {code: "RM", name: "Rome"}]` or `[]` for `geo.subdivisions`;
+     - `{detected: true, name: "Chrome", version: "131.0.6778", major: 131, minor: 0}` for `ua.browser`;
+     - `{detected: true, name: "Windows", version: "10.0.0", major: 10, minor: 0}` for `ua.os`;
+     - `{name: "", description: ""}` for `ua.bot` of a client that is not a bot;
+   - `missing` for an attribute or a header that the request does not have.
+
+   A field of an object shows under its own name, such as `geo.country.code` or `ua.browser.name`, and a read of an item of `geo.subdivisions`, such as `geo.subdivisions[0].code`, shows the whole list. An attribute of `geo` or `asn` is `missing` without a client address, or when tessera cannot read the record of the address in the database, and `geo.location` and its coordinates are `missing` for a record without a location. An attribute of `ua` is `missing` only when tessera fails while it analyzes the header. A rule that reads the whole map `request.headers`, such as with `exists`, shows every header. The values of the [secret headers](./configuration.md#secret-headers) are shown as `[REDACTED]`.
+
+2. **The rules**, in order, up to the one that decides, on one line each: the outcome of the condition, then `-> allow` or `-> deny` for the rule that decides, or `(audit)` for a rule in `audit` mode, then the description. The outcome is `true`, `false`, or `indeterminate` followed by its cause: `client_ip_missing`, `expression`, `panic`, `set_unavailable` or `database_error`.
 3. **The decision**: its action, the rule that decided or `default`, and the reason (`rule`, `default`, or `error` followed by the cause), with `not enforced: policy.mode is audit` when [`policy.mode: audit`](./configuration.md#policy-mode) allows a denied request; for a denial, the status of the response.
 4. **The upstream headers**, for a request that Envoy sends on, when the configuration has some: each header, in the order of the names, with its value in double quotes, or `removed` when its expression gives an empty string, fails or gives a value that cannot be sent. The value of a header whose expression reads a secret header of the request, in any spelling, or reads the map `request.headers` otherwise than by a literal name, such as with `exists` or a key that is not a literal, is shown as `[REDACTED]`: Envoy receives the value, `tessera eval` does not print it.
-5. **The custom metrics**, when the configuration has some: each metric, in the order of the names, with the series that it counts the decision in, `tessera_x_<name>_total{<label>="<value>",...}`, its labels in the order of their names and their values escaped as `/metrics` escapes them, a backslash as `\\`, a double quote as `\"` and a line feed as `\n`, and `-` for a label without a value, followed, when some labels failed, by two spaces, `failed: ` and each of them with its cause, `<label> (<cause>)`, in the order of their names and separated by `, `; or the name followed by `not counted (when is false)` or `not counted (when is indeterminate: <cause>)`.
+5. **The custom metrics**, when the configuration has some: each metric, in the order of the names, with one of:
+   - the series that it counts the decision in, `tessera_x_<name>_total{<label>="<value>",...}`, with its labels in the order of their names, their values escaped as `/metrics` escapes them (a backslash as `\\`, a double quote as `\"` and a line feed as `\n`), and `-` for a label without a value. When some labels failed, two spaces, `failed: ` and each of them with its cause, `<label> (<cause>)`, follow, in the order of their names and separated by `, `;
+   - the name followed by `not counted (when is false)` or `not counted (when is indeterminate: <cause>)`.
 
 `--output json` writes one JSON object on one line:
 
@@ -513,6 +540,8 @@ tessera eval --config rules.yaml \
 | `decision` | `action`, `enforced`, `rule`, `reason`; `error`, the cause, with the reason `error`; `audit_rules` and `indeterminate_rules`, absent when empty; `response`, for a denial: `status`, `body` and `headers`, by name. |
 | `upstream` | Only for a request that Envoy sends on, when the configuration has upstream headers: `set`, the headers that tessera sets, by name, with their values, redacted as in the text output, and `remove`, the names of the headers that it removes, in the order of the names. Either can be empty. |
 | `metrics` | Only for a configuration with custom metrics: one object for each metric, in the order of the names, with `name`, the exported name, and `counted`; with `counted: true`, `labels`, the values of the labels by name, and `errors`, the causes of the labels that failed, by name, absent when none did; otherwise `when`, `false` or `indeterminate`, and `cause` with `indeterminate`. |
+
+The text and the JSON output are meant for reading and for trying a policy. They are not part of the [public interface](./versioning.md#public-interface): a new release can change their fields and their form.
 
 ### Exit status of `eval`
 
@@ -558,7 +587,13 @@ tessera: sets.stores.file (line 9, column 11): line 3, column 88 of the file: fe
 
 [Error messages](./configuration.md#error-messages) describes their form.
 
-A warning is a problem that does not make the configuration invalid. `tessera config validate` prints each warning on standard error, in the order of the file, then `configuration valid` on standard output, and exits with status 0. The warnings are a set or a database that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads, which tessera loads and checks all the same, the analysis of the user-agent header, [`enrichment.user_agent`](./configuration.md#enrichment-user-agent), when none of them reads `ua`, and a label of a custom metric whose value can be an attribute whose values clients choose, as [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) describes:
+A warning is a problem that does not make the configuration invalid. `tessera config validate` prints each warning on standard error, in the order of the file, then `configuration valid` on standard output, and exits with status 0. The warnings are:
+
+- a set or a database that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads, which tessera loads and checks all the same;
+- the analysis of the user-agent header, [`enrichment.user_agent`](./configuration.md#enrichment-user-agent), when none of them reads `ua`;
+- a custom metric label whose value can be an attribute that clients choose, as [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) describes.
+
+For example:
 
 ```text
 tessera: warning: sets.office (line 3, column 3): the set is not used by any rule, upstream header, decision field or custom metric
@@ -578,13 +613,15 @@ configuration valid
 
 `tessera serve` writes the same warnings as [`config_warning`](./logs.md#config-warning) events.
 
+The output of `tessera config validate`, its warnings included, is not part of the [public interface](./versioning.md#public-interface): a new release can change its text. Its exit status is part of it.
+
 ## `tessera config print`
 
 ```sh
 tessera config print --config config.yaml
 ```
 
-Reads and checks the [selected file](#configuration-file) like `tessera config validate`, without reading the files of the sets and of the databases or printing the warnings, then prints the configuration as YAML, with every default applied and the keys in the order of the [configuration reference](./configuration.md). For a file that sets only `policy.default_action`:
+Reads and checks the [selected file](#configuration-file) like `tessera config validate`, without reading the set and database files or printing the warnings, then prints the configuration as YAML, with every default applied and the keys in the order of the [configuration reference](./configuration.md). For a file that sets only `policy.default_action`:
 
 ```text
 server:
@@ -631,7 +668,7 @@ metrics:
 - The decision fields and the upstream headers are sorted by their names, which keep the case of the file.
 - The custom metrics are sorted by name, each with `description`, `when`, with their defaults, `labels`, sorted by name, and `max_series`.
 
-The output is meant for reading. Because of the redacted values, it is not always a valid configuration.
+The output is meant for reading. Because of the redacted values, it is not always a valid configuration. It is not part of the [public interface](./versioning.md#public-interface): a new release can change its form.
 
 ## `tessera version`
 
@@ -657,7 +694,7 @@ tessera {{VERSION}} (revision 3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d; go1.27.4
 | `go_version` | The Go version that compiled the binary. |
 | `build_time` | The date of that commit, in UTC. Absent when the build does not set it, and then the text form has no `built` part. |
 
-The JSON form is one object on one line. An `--output` value other than `text` or `json` fails with `invalid --output; want text or json` and exit status 2.
+The JSON form is one object on one line. Neither form is part of the [public interface](./versioning.md#public-interface): a new release can add fields or change their form. An `--output` value other than `text` or `json` fails with `invalid --output; want text or json` and exit status 2.
 
 ## `tessera` and `tessera help`
 

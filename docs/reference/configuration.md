@@ -4,15 +4,20 @@ description: "Every key of the tessera configuration file, with its type, defaul
 
 # Configuration reference
 
-**tessera** reads its configuration from one YAML file. This page describes how the file is read and lists every key with its type, its default and the values it allows. The [CLI reference](./cli.md) describes the commands that read the file: `tessera serve`, which reads it once at startup, and the commands that check and print it.
+**tessera** reads its configuration from one YAML file. This page describes how the file is read, and lists every key with its type, default and allowed values. The configuration file is part of the [public interface](./versioning.md#public-interface). The [CLI reference](./cli.md) describes the commands that read it.
+
+For AI coding agents, the site publishes `https://gtriggiano.github.io/tessera/llms.txt`: an index of these pages, each available as Markdown.
 
 ## JSON Schema
 
-The schema of the latest release is at `https://gtriggiano.github.io/tessera/config.schema.json`, and the schema of each version at `https://gtriggiano.github.io/tessera/v<major>.<minor>/config.schema.json`:
+tessera publishes a JSON Schema of the configuration file. Name it in a comment on the first line of your file, and an editor with the YAML language server completes the keys and marks the errors as you type. The smallest valid configuration, with that comment:
 
 <<< @/examples/minimal.yaml{yaml}
 
-The schema does not check the rules between two keys, nor values that contain `${NAME}`: `tessera config validate` does.
+- The schema of the latest release is at `https://gtriggiano.github.io/tessera/config.schema.json`.
+- The schema of each minor version is at `https://gtriggiano.github.io/tessera/v<major>.<minor>/config.schema.json`.
+
+The schema does not check the rules between two keys, nor values that contain `${NAME}`. `tessera config validate` checks them.
 
 ## Loading
 
@@ -61,7 +66,7 @@ log:
 
 ### Relative paths
 
-A relative path is relative to the directory of the configuration file, not to the working directory. The paths are the socket in [`server.listen`](#server-listen), the files of the databases, [`enrichment.geo.database`](#enrichment-geo-database) and [`enrichment.asn.database`](#enrichment-asn-database), and the files of the sets, [`sets.<name>.file`](#sets-name-file).
+A relative path is relative to the directory of the configuration file, not to the working directory. The paths are the socket in [`server.listen`](#server-listen), the database files, [`enrichment.geo.database`](#enrichment-geo-database) and [`enrichment.asn.database`](#enrichment-asn-database), and the set files, [`sets.<name>.file`](#sets-name-file).
 
 ### Error messages
 
@@ -108,6 +113,8 @@ The address of the gRPC listener for Envoy.
 - `unix:` followed by a path listens on a Unix socket: `unix:/run/tessera/grpc.sock`. A relative path is [relative to the configuration file](#relative-paths). The path has no control characters, does not start with `@`, since abstract sockets are not supported, and once absolute is at most 107 bytes long on Linux and 103 on macOS. tessera creates the socket when it starts and removes it when it stops; a file that already exists at the path stops the startup.
 
 On TCP, the address must not compete for a socket with [`admin.listen`](#admin-listen): the two are an error when their ports are equal and their hosts are equal, either host is empty or unspecified (`0.0.0.0`, `::`), or both hosts are loopback (`localhost`, `127.0.0.1`, `::1`).
+
+The default, `:9001`, listens on every interface. The listener has no authentication and no TLS: let only Envoy reach it (see [The listener](./grpc-api.md#the-listener)).
 
 ### `server.max_connections`
 
@@ -169,6 +176,8 @@ The listener of the health checks and the metrics. The [admin endpoints referenc
 **Allowed:** `host:port`
 
 The address of the admin listener, in the `host:port` form of [`server.listen`](#server-listen). A Unix socket is not allowed.
+
+The default, `:9090`, listens on every interface. The admin endpoints have no authentication: bind the listener to a private address, or restrict it with your network controls (see [Admin endpoints](./admin-endpoints.md)).
 
 ## `log`
 
@@ -237,7 +246,7 @@ log:
 
 The fields follow `duration_ms`, in the order of their names (see [`decision`](./logs.md#decision)).
 
-- A name starts with a lowercase letter, followed by lowercase letters, digits and underscores, at most 63 characters, and is not a field that every `decision` event has: `ts`, `level`, `msg`, `request_id`, `host`, `method`, `path`, `client_ip`, `action`, `enforced`, `rule`, `reason`, `audit_rules`, `indeterminate_rules`, `error` and `duration_ms`.
+- A name starts with a lowercase letter, followed by lowercase letters, digits and underscores, at most 63 characters, and is not the name of a field of the `decision` event: `ts`, `level`, `msg`, `request_id`, `host`, `method`, `path`, `client_ip`, `action`, `enforced`, `rule`, `reason`, `audit_rules`, `indeterminate_rules`, `error` and `duration_ms`. A field that a later release adds to the `decision` event never makes your configuration invalid: a decision field that you declared with the same name takes precedence over it ([Compatible additions](./versioning.md#compatible-additions)).
 - tessera compiles each expression when it reads the configuration, as it compiles a condition (see [`policy.rules[].when`](#policy-rules-when)): its result is a string, such as `string(asn.number)` for a number. An error in it names `log.decision_fields`, at its position in the expression.
 - An expression cannot read the query of the request, a [secret header](#secret-headers), nor the map of the headers otherwise than by a literal name, which tessera never logs: see [Decision fields](./expressions.md#decision-fields).
 - tessera computes the fields only for the events that it writes, those that [`log.decisions`](#log-decisions) and [`log.level`](#log-level) select, after the decision and with what it read: the same sets and databases, and the records of the enrichments that a rule computed.
@@ -248,7 +257,7 @@ The fields follow `duration_ms`, in the order of their names (see [`decision`](.
 **Type:** mapping\
 **Default:** `{}`
 
-Where tessera reads the address of the client that sent a request. tessera reads it from one source, the one that [`client_ip.from`](#client-ip-from) selects, and never from another: when that source gives no address, the request has no client address, even when another source has one. Conditions read the address as [`client.ip`](./expressions.md#attributes), absent when the request has none. [Set the client address](../guide/client-address.md) explains which source to choose for where Envoy runs.
+Where tessera reads the address of the client that sent a request. tessera reads it from the one source that [`client_ip.from`](#client-ip-from) selects, and never from another. When that source gives no address, the request has no client address, even when another source has one. Conditions read the address as [`client.ip`](./expressions.md#attributes), absent when the request has none. [Set the client address](../guide/client-address.md) explains which source to choose for where Envoy runs.
 
 | Key | Type | Default | Allowed |
 | --- | --- | --- | --- |
@@ -333,7 +342,12 @@ A name is an HTTP field name, in any case: letters, digits and the characters ``
 **Type:** mapping\
 **Default:** `{}`
 
-The enrichments: the databases that the attributes [`geo`](./expressions.md#geo) and [`asn`](./expressions.md#asn) read, which describe the client address, and the analysis of the user-agent header that the attribute [`ua`](./expressions.md#ua) reads, which describes the client software. The databases are files in the MaxMind DB format (MMDB): [`enrichment.geo`](#enrichment-geo) is a database with the schema of GeoIP2 or GeoLite2 City or Country, and [`enrichment.asn`](#enrichment-asn) a database with the schema of GeoLite2 ASN, from MaxMind or from another provider that writes the same schema. [`enrichment.user_agent`](#enrichment-user-agent) has no file. [Enrich requests](../guide/enrichments.md) shows how to get the files, keep them up to date and use the enrichments.
+The enrichments describe the client address and the client software. The attributes [`geo`](./expressions.md#geo) and [`asn`](./expressions.md#asn) read databases, which describe the client address. The attribute [`ua`](./expressions.md#ua) reads the analysis of the user-agent header, which describes the client software. The databases are files in the MaxMind DB format (MMDB), from MaxMind or from another provider that writes the same schema:
+
+- [`enrichment.geo`](#enrichment-geo) is a database with the schema of GeoIP2 or GeoLite2 City or Country;
+- [`enrichment.asn`](#enrichment-asn) is a database with the schema of GeoLite2 ASN.
+
+[`enrichment.user_agent`](#enrichment-user-agent) has no file. [Enrich requests](../guide/enrichments.md) shows how to get the files, keep them up to date and use the enrichments.
 
 ```yaml [config.yaml]
 enrichment:
@@ -370,7 +384,7 @@ tessera: enrichment.geo.database (line 3, column 15): the file is not a valid MM
 
 These checks are light: tessera checks the metadata of the database and decodes the records of its first networks, not every record. At least one of these records must have a key of the schema of the database, such as `country` or `location` for `geo` and `autonomous_system_number` for `asn`: a database of the other kind, such as an ASN file configured as `enrichment.geo`, is rejected, instead of answering that it has no address. A record that tessera cannot decode when a condition reads it makes the condition indeterminate, with the cause `database_error` (see [Indeterminate conditions](./expressions.md#indeterminate-conditions)).
 
-A database that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)); it warns about `enrichment.user_agent` too when nothing reads `ua`. While it runs, `tessera serve` checks the file of each database every [`enrichment.geo.refresh`](#enrichment-geo-refresh) or [`enrichment.asn.refresh`](#enrichment-asn-refresh), and replaces the copy in use when the file has new valid content.
+A database that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)); it warns about `enrichment.user_agent` too when nothing reads `ua`. While it runs, `tessera serve` checks each database file every [`enrichment.geo.refresh`](#enrichment-geo-refresh) or [`enrichment.asn.refresh`](#enrichment-asn-refresh), and replaces the copy in use when the file has new valid content.
 
 | Key | Type | Default | Allowed |
 | --- | --- | --- | --- |
@@ -414,14 +428,14 @@ A file that tessera cannot use gives one of these problems, at startup in the co
 **Default:** `1m`\
 **Allowed:** positive; at least `1s`
 
-How often tessera checks the file of the database, counted from the end of the previous check. tessera starts the checks once it is ready, and the first comes `refresh` later. A check works as for the file of a set, which [`sets.<name>.refresh`](#sets-name-refresh) describes: a file that is unchanged is not read again, and a file with new content is read whole and checked as at startup.
+How often tessera checks the file of the database, counted from the end of the previous check. tessera starts the checks once it is ready, and the first comes `refresh` later. A check works as for a set file, which [`sets.<name>.refresh`](#sets-name-refresh) describes: a file that is unchanged is not read again, and a file with new content is read whole and checked as at startup.
 
 - Valid content that differs from that of the copy in use replaces the copy, atomically: the decisions in progress finish with the copy they had, and the next decisions read the new one, without a restart.
 - Content equal to that of the copy in use changes nothing.
 - Invalid content, a database of the other kind, and a file larger than 512 MiB, reject the file, and the copy in use stays; tessera does not read that version of the file again until it changes.
 - A file that does not exist, cannot be opened or read, or is not a regular file fails the check, and the copy in use stays.
 
-A database has no limit of age and is never unavailable: once loaded at startup, the last valid copy stays in use until a new one replaces it. [`tessera_enrichment_database_refreshes_total`](./metrics.md#tessera-enrichment-database-refreshes-total) counts every check by its result, and the events [`database_loaded`](./logs.md#database-loaded) and [`database_load_failed`](./logs.md#database-load-failed) report a new copy and a new failure. Replace the file by renaming a new file over it, in the same directory. A file written in place can be read while it is half written: it is usually rejected, but a file whose end, with the metadata, is already written can be accepted while the records it points to are not complete yet, and conditions then fail with `database_error` or read old records, until a later check reads the complete file. A change of the size or of the modification time of the file makes tessera read it again, and so does a version modified less than 2 seconds before tessera read it (see [`sets.<name>.refresh`](#sets-name-refresh)).
+A database has no limit of age and is never unavailable: once loaded at startup, the last valid copy stays in use until a new one replaces it. [`tessera_enrichment_database_refreshes_total`](./metrics.md#tessera-enrichment-database-refreshes-total) counts every check by its result, and the events [`database_loaded`](./logs.md#database-loaded) and [`database_load_failed`](./logs.md#database-load-failed) report a new copy and a new failure. Replace the file by renaming a new file over it, in the same directory. A file written in place can be read while it is half written. tessera usually rejects it. It can accept a file whose end, with the metadata, is already written while the records are not complete. Conditions then fail with `database_error` or read old records, until a later check reads the complete file. A change of the size or of the modification time of the file makes tessera read it again, and so does a version modified less than 2 seconds before tessera read it (see [`sets.<name>.refresh`](#sets-name-refresh)).
 
 ### `enrichment.asn`
 
@@ -509,13 +523,13 @@ tessera reads every set when `tessera serve` starts, before it opens a socket, a
 tessera: sets.partners.file (line 9, column 11): line 12 of the file: the value has a control character
 ```
 
-For the GeoJSON document of an area set, the error names the line and the column of the file, in characters, and, when the problem is inside a feature or a geometry, its place in the document: the feature, in a `FeatureCollection`, the polygon, in a `MultiPolygon`, the ring, `1` for the exterior one, and the position, each counted from `1`:
+For the GeoJSON document of an area set, the error names the line and the column of the problem in the file, in characters. When the problem is inside a feature or a geometry, the error also names its place in the document, each counted from `1`: the feature of a `FeatureCollection`, the polygon of a `MultiPolygon`, the ring, where `1` is the exterior one, and the position:
 
 ```text
 tessera: sets.stores.file (line 9, column 11): line 3, column 88 of the file: feature 3, polygon 1, ring 2: the ring is not closed: its last position differs from its first
 ```
 
-A set that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)). While it runs, `tessera serve` checks the file of each set every [`sets.<name>.refresh`](#sets-name-refresh), and replaces the copy of the set when the file has new valid content. [Use sets](../guide/sets.md) shows how to declare, use and update sets.
+A set that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)). While it runs, `tessera serve` checks each set file every [`sets.<name>.refresh`](#sets-name-refresh), and replaces the copy of the set when the file has new valid content. [Use sets](../guide/sets.md) shows how to declare, use and update sets.
 
 | Key | Type | Default | Allowed |
 | --- | --- | --- | --- |
@@ -903,7 +917,7 @@ upstream:
 - A name is an HTTP field name, in any case: letters, digits and the characters ``!#$%&'*+-.^_`|~``. tessera sends it in lowercase. Two names that differ only in case are an error.
 - These headers are not allowed, because they change the meaning of the request, hold its credentials, or belong to Envoy: `host`, `content-length`, `transfer-encoding`, `connection`, `authorization`, `proxy-authorization`, `cookie`, `keep-alive`, `proxy-connection`, `te`, `trailer`, `upgrade`, and every name that starts with `x-envoy-`.
 - tessera compiles each expression when it reads the configuration, as it compiles a condition (see [`policy.rules[].when`](#policy-rules-when)): its result is a string. An error in it names `upstream.headers`, at its position in the expression. An expression can read every attribute, the query and the [secret headers](#secret-headers) included.
-- Set Envoy to reject or drop the headers whose names have underscores, so that a client cannot send a header whose name differs from an upstream header only by underscores: see [Header names with underscores](./grpc-api.md#header-names-with-underscores).
+- Set Envoy to reject or drop the headers whose names have underscores, so that a client cannot send a header whose name differs from an upstream header only by underscores: see [Reject header names with underscores](../guide/connect-envoy.md#reject-header-names-with-underscores).
 
 The [gRPC API reference](./grpc-api.md#authorization-service) describes how tessera sends the headers to Envoy, and [`tessera eval`](./cli.md#upstream-headers) shows them for a request.
 
@@ -928,7 +942,7 @@ The metrics that the configuration defines, in addition to those of the [metrics
 **Default:** `{}`\
 **Allowed:** at most 8 metrics; names of lowercase letters, digits and underscores
 
-The custom metrics: counters of the decisions that you define, from the name of each metric to the metric. tessera exports each one on [`/metrics`](./admin-endpoints.md#metrics) as a counter named `tessera_x_<name>_total`, with one series for each combination of the values of its labels that it counts:
+The custom metrics: a map from the name of each metric to its definition. Each is a counter of decisions, which tessera exports on [`/metrics`](./admin-endpoints.md#metrics) as `tessera_x_<name>_total`, with one series for each combination of label values that it counts:
 
 ```yaml [config.yaml]
 enrichment:
@@ -946,8 +960,8 @@ metrics:
 
 An allowed request from Italy counts one in `tessera_x_country_decisions_total{action="allow",country="IT"}`. The examples of this documentation write the keys of a metric in the order `description`, `when`, `labels`, `max_series`.
 
-- A name starts with a lowercase letter, followed by lowercase letters, digits and underscores, and has at most 63 characters. No metric that tessera exports of its own starts with `tessera_x_`.
-- tessera evaluates the custom metrics for every decision, an allow or a denial, after the decision and with what it read: the same request, the same sets and databases, the records of the enrichments that a rule computed, and the outcome of the decision, which the [attributes of `decision`](./expressions.md#decision) read. A metric counts the decision when its [`when`](#metrics-custom-name-when) is true, in the series of the values of its [labels](#metrics-custom-name-labels). A metric never changes the decision, and tessera counts it in the background, after it answers Envoy: see [When tessera counts](./metrics.md#when-tessera-counts).
+- A name starts with a lowercase letter, followed by lowercase letters, digits and underscores, and has at most 63 characters. No built-in metric starts with `tessera_x_`.
+- tessera evaluates the custom metrics after every decision, an allow or a denial, with what the decision read: the same request, the same sets and databases, and the enrichment records that a rule computed. The [`decision` attributes](./expressions.md#decision) read the outcome. A metric counts the decision when its [`when`](#metrics-custom-name-when) is true, in the series of the values of its [labels](#metrics-custom-name-labels). A metric never changes the decision, and tessera counts it in the background, after it answers Envoy: see [When tessera counts](./metrics.md#when-tessera-counts).
 - A series appears when tessera counts the first decision in it, not at startup, and never goes away: a metric has at most [`max_series`](#metrics-custom-name-max-series) series.
 - tessera compiles the expressions of every metric when it reads the configuration, as it compiles a condition (see [`policy.rules[].when`](#policy-rules-when)).
 - [`tessera eval`](./cli.md#custom-metrics) shows the series that each metric would count for a request, with the labels that failed and their causes, and [`tessera config validate`](./cli.md#tessera-config-validate) prints the largest number of series of each metric and of all of them.
@@ -1001,7 +1015,14 @@ The series of a metric are at most the product of the numbers of distinct values
 
 - a string literal;
 - an attribute whose values come from a list that tessera, a database or the configuration fixes: `geo.country.code`, `geo.country.name`, `geo.continent.code`, `geo.continent.name`, `geo.timezone`, `request.scheme`, `ua.device`, `ua.bot.name`, `ua.browser.name`, `ua.os.name`, `decision.action`, `decision.rule` and `decision.reason`;
-- an attribute in the branch of `? :` in which the condition holds it to a list of values: `contains` on a set of type `string` or `asn`, `in` on a list of literals and `==` on a literal hold it when they are true, and `!=` on a literal when it is false; `!` swaps true and false; `&&` holds an attribute when it is true if one of its sides does, and when it is false if both do; `||` holds an attribute when it is false if one of its sides does, and when it is true if both do. `sets.served_hosts.contains(request.host) ? request.host : "other"` gives the hosts of the set and `other`, and so do `!sets.served_hosts.contains(request.host) ? "other" : request.host` and `sets.served_hosts.contains(request.host) || sets.shop_hosts.contains(request.host) ? request.host : "other"`, with the hosts of both sets; `request.host != "www.example.com" ? "other" : request.host` gives two values. `contains` on a set of type `cidr` or `area` holds nothing: a network or an area holds countless addresses or locations, so `sets.office.contains(client.ip) ? string(client.ip) : "outside"` warns;
+- an attribute in the branch of `? :` in which the condition holds it to a list of values. An attribute is held:
+  - by `contains` on a set of type `string` or `asn`, by `in` on a list of literals and by `==` on a literal, when they are true;
+  - by `!=` on a literal, when it is false;
+  - by `&&`, when it is true if one of its sides holds the attribute, and when it is false if both do;
+  - by `||`, when it is false if one of its sides holds the attribute, and when it is true if both do.
+
+  `!` swaps true and false. `sets.served_hosts.contains(request.host) ? request.host : "other"` gives the hosts of the set and `other`. So do `!sets.served_hosts.contains(request.host) ? "other" : request.host`, and `sets.served_hosts.contains(request.host) || sets.shop_hosts.contains(request.host) ? request.host : "other"` with the hosts of both sets. `request.host != "www.example.com" ? "other" : request.host` gives two values. `contains` on a set of type `cidr` or `area` holds nothing. A network or an area holds countless addresses or locations, so `sets.office.contains(client.ip) ? string(client.ip) : "outside"` warns;
+
 - `string()` of a bool, such as `string(ua.is_bot)`, or of a bounded value;
 - `c ? a : b` and `a + b`, when `a` and `b` are bounded, whatever `c` reads.
 

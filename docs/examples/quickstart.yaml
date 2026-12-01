@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../public/config.schema.json
+policy:
+  default_action: deny
+  rules:
+    - name: blocked-networks
+      description: Networks blocked during an incident.
+      action: deny
+      when: client.ip.inCidr("198.51.100.0/24")
+
+    - name: admin
+      description: The admin pages, hidden from everyone.
+      action: deny
+      when: request.path.startsWith("/admin")
+      response:
+        status: 404
+        body: Not found.
+
+    - name: public-site
+      description: The public pages, read only.
+      action: allow
+      when: request.host == "www.example.com" && request.method in ["GET", "HEAD"]

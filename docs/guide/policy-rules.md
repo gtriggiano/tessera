@@ -1,12 +1,12 @@
 ---
-description: "How tessera decides with the policy rules, and how to order them, write conditions on the client address, the enrichments and the sets, handle conditions that cannot be evaluated and a missing client address, audit a rule or a policy, and try and check the rules."
+description: "Order the rules of a tessera policy, write conditions on the client, sets and enrichments, handle missing data, and audit and try the rules."
 ---
 
 # Write policy rules
 
-**tessera** decides each request with the rules of [`policy.rules`](../reference/configuration.md#policy-rules), whose conditions are written in the [expression language](../reference/expressions.md). This page explains how tessera applies the rules, how to order them, what their conditions can read, how to handle data that is missing, and how to try rules before you enforce them.
+Write the rules that **tessera** applies to each request, in [`policy.rules`](../reference/configuration.md#policy-rules), with conditions in the [expression language](../reference/expressions.md). At the end, your rules are in order and handle missing data, and `tessera eval` has shown you how they decide.
 
-The rules are the step of the [path of a request](./how-tessera-works.md#policy-rules) that decides. Their conditions read the request, the [client address](./client-address.md), the [enrichments](./enrichments.md) and the [sets](./sets.md), and [Shape responses and logs](./responses-and-logs.md) shows what tessera answers and records once they decide.
+The rules are the step of the [path of a request](./how-tessera-works.md#policy-rules) that decides.
 
 ## How tessera decides
 
@@ -63,15 +63,19 @@ policy:
       when: request.host == "www.example.com" && request.method in ["GET", "HEAD"]
 ```
 
-A rule without `when` matches every request, so it can only be the last rule: tessera rejects a configuration with rules after it, which would never be evaluated. [`docs/examples/rules.yaml`](#a-complete-example) is a complete configuration with more rules.
+A rule without `when` matches every request. In enforce mode, it can only be the last rule: tessera rejects a configuration with rules after it, which would never be evaluated. [`docs/examples/rules.yaml`](#a-complete-example) is a complete configuration with more rules.
 
 ## Read the client, its enrichments and the sets
 
 A condition can read more than the request:
 
-- the client address, `client.ip`, with the [functions on addresses](../reference/expressions.md#functions), such as `client.ip.inCidr("203.0.113.0/24")`: [Set the client address](./client-address.md) shows where tessera reads it;
-- the enrichments of the client address: its country, region, city and location with [`geo`](../reference/expressions.md#geo), and its autonomous system with [`asn`](../reference/expressions.md#asn), such as `geo.country.code in ["IT", "FR"]`, and the enrichment of the client software, its browser, operating system and kind of device with [`ua`](../reference/expressions.md#ua), such as `ua.is_bot`, once [Enrich requests](./enrichments.md) has set them up;
-- the sets, lists kept apart from the rules, with [`sets.<name>.contains(value)`](../reference/expressions.md#sets): [Use sets](./sets.md) shows how to declare and update them.
+- the client address, `client.ip`, with the [functions on addresses](../reference/expressions.md#functions), such as `client.ip.inCidr("203.0.113.0/24")`;
+- [`geo`](../reference/expressions.md#geo), the country, region, city and location of the client address, such as `geo.country.code in ["IT", "FR"]`;
+- [`asn`](../reference/expressions.md#asn), the autonomous system of the client address, such as `asn.number in [64500, 64501]`;
+- [`ua`](../reference/expressions.md#ua), the client's browser, operating system and kind of device, and whether it is a bot, such as `ua.is_bot`;
+- the sets, lists kept apart from the rules, with [`sets.<name>.contains(value)`](../reference/expressions.md#sets).
+
+[Set the client address](./client-address.md) shows where tessera reads the address. `geo`, `asn` and `ua` are enrichments, which [Enrich requests](./enrichments.md) sets up. [Use sets](./sets.md) shows how to declare and update the sets.
 
 ```yaml [config.yaml]
 enrichment:
@@ -97,16 +101,18 @@ policy:
 
 ## Conditions that cannot be evaluated
 
-A condition is indeterminate when its evaluation fails and its result depends on the failure: for example, it reads `client.ip` and the request has no client address, or it reads `request.headers["x-api-key"]` and the request has no such header. [Indeterminate conditions](../reference/expressions.md#indeterminate-conditions) lists the causes.
+A condition is indeterminate when its evaluation fails and its result depends on the failure. For example, it reads `client.ip` and the request has no client address, or it reads `request.headers["x-api-key"]` and the request has no such header. [Indeterminate conditions](../reference/expressions.md#indeterminate-conditions) lists the causes.
 
 tessera counts an indeterminate condition against allowing:
 
-- a `deny` rule denies, because tessera cannot rule out that it would have denied: a rule that blocks keeps blocking when its data is missing;
-- an `allow` rule does not match, and tessera evaluates the next rule, because it cannot claim that the rule would have allowed. If a later rule allows anyway, the allow is certain; if it denies, the denial is the cautious choice.
+- A `deny` rule denies, because tessera cannot rule out that it would have denied. A rule that denies keeps denying when its data is missing.
+- An `allow` rule does not match, and tessera evaluates the next rule, because it cannot claim that the rule would have allowed. If a later rule allows anyway, the allow is certain. If it denies, the denial is the cautious choice.
 
-Missing data can then make tessera deny a request that it would have allowed with the data, and never allow a request that it would have denied. In `blocked-networks` above, a request without a client address is denied. Each such condition counts in [`tessera_rule_evaluation_errors_total`](../reference/metrics.md#tessera-rule-evaluation-errors-total) and shows in [`evaluation_error`](../reference/logs.md#evaluation-error) events; a decision that it changed has `reason=error` or `indeterminate_rules` in its [`decision`](../reference/logs.md#decision) event.
+Missing data can then make tessera deny a request that it would have allowed with the data, and never allow a request that it would have denied. In `blocked-networks` above, a request without a client address is denied.
 
-To keep a condition from depending on data that can be missing, test it first: `"x-api-key" in request.headers && request.headers["x-api-key"].startsWith("k-")` is `false`, not indeterminate, without the header.
+Each indeterminate condition counts in [`tessera_rule_evaluation_errors_total`](../reference/metrics.md#tessera-rule-evaluation-errors-total) and shows in [`evaluation_error`](../reference/logs.md#evaluation-error) events. A decision that it changed has `reason=error`, or names the rule in `indeterminate_rules`, in its [`decision`](../reference/logs.md#decision) event.
+
+Test data that can be missing before you read it: `"x-api-key" in request.headers && request.headers["x-api-key"].startsWith("k-")` is `false` without the header, not indeterminate.
 
 ## Handle a missing client address
 
@@ -143,7 +149,7 @@ policy:
       when: client.ip.inCidr("203.0.113.0/24")
 ```
 
-A rule like `health-checks` allows requests because data is missing: write it only for requests that you would allow from any client.
+A rule like `health-checks` allows requests because data is missing. Write it only for requests that you would allow from any client.
 
 ::: tip Quote a condition that starts with `!`
 YAML reads a value that starts with `!` as a tag. Quote such a condition, as above, or write it in a literal block (`|`).
@@ -151,7 +157,7 @@ YAML reads a value that starts with `!` as a tag. Quote such a condition, as abo
 
 ## Audit a rule
 
-A rule with `mode: audit` is evaluated like the others, but never decides: when its condition is true, tessera reports the match and evaluates the next rule. A rule in audit mode that matches every request does not make the rules after it unreachable.
+A rule with `mode: audit` is evaluated like the others, but never decides. When its condition is true, tessera reports the match and evaluates the next rule. A rule in audit mode that matches every request does not make the rules after it unreachable.
 
 ```yaml [config.yaml]
 policy:
@@ -163,11 +169,13 @@ policy:
       when: '"user-agent" in request.headers && request.headers["user-agent"].matches("(?i)(sqlmap|nikto)")'
 ```
 
-The matches show in `audit_rules` of the [`decision`](../reference/logs.md#decision) event, which the default [`log.decisions: deny`](../reference/configuration.md#log-decisions) writes for an allowed request when a rule in audit mode with `action: deny` matched, and in [`tessera_audit_matches_total`](../reference/metrics.md#tessera-audit-matches-total). When the rule does what you expect, remove `mode: audit`.
+Each match is counted in [`tessera_audit_matches_total`](../reference/metrics.md#tessera-audit-matches-total) and listed in the `audit_rules` field of the [`decision`](../reference/logs.md#decision) event. With the default [`log.decisions: deny`](../reference/configuration.md#log-decisions), tessera also writes that event for an allowed request that a `deny` rule in audit mode matched, so you see the matches without logging every decision.
+
+When the rule does what you expect, remove `mode: audit`.
 
 ## Audit a policy
 
-With [`policy.mode: audit`](../reference/configuration.md#policy-mode), tessera allows every request, while it decides each one with the rules as it would in `enforce` mode. Use it to install tessera in front of an application, or to change a whole policy, without denying a request. The denials that it would have applied show with `enforced=false` in the [`decision`](../reference/logs.md#decision) events and in [`tessera_decisions_total`](../reference/metrics.md#tessera-decisions-total).
+With [`policy.mode: audit`](../reference/configuration.md#policy-mode), tessera allows every request, while it decides each one with the rules as it would in `enforce` mode. Use it to put tessera in front of a service, or to change a whole policy, without denying a request. The denials that it would have applied show with `enforced=false` in the [`decision`](../reference/logs.md#decision) events and in [`tessera_decisions_total`](../reference/metrics.md#tessera-decisions-total).
 
 ```yaml [config.yaml]
 policy:
@@ -179,30 +187,73 @@ policy:
       when: client.ip.inCidr("203.0.113.0/24")
 ```
 
-## Try a request
-
-[`tessera eval`](../reference/cli.md#tessera-eval) shows how the policy decides a request that you describe, rule by rule, without Envoy:
-
-```sh
-tessera eval --config config.yaml --ip 203.0.113.7 --host www.example.com --path /admin/users
-```
-
-## Check the configuration
-
-`tessera config validate` compiles every condition, without starting anything:
-
-```sh
-tessera config validate --config config.yaml
-```
-
-An unknown attribute, a wrong type or a rule that hides the rules after it stops it with status 2, at its position in the file:
-
-```text
-tessera: policy.rules[1].when (line 12, column 33): undefined field 'hots'
-```
-
 ## A complete example
 
 `docs/examples/rules.yaml` combines the rules of this page:
 
 <<< @/examples/rules.yaml{yaml}
+
+## Verify it
+
+### Check the configuration
+
+`tessera config validate` compiles every condition, without starting anything. With the configuration of [Order the rules](#order-the-rules):
+
+```sh
+tessera config validate --config config.yaml
+```
+
+```text
+configuration valid
+```
+
+An unknown attribute, a wrong type, or a rule that hides the rules after it stops the command with status 2, at its position in the file. With `request.hots` in place of `request.host` in `public-site`:
+
+```text
+tessera: policy.rules[3].when (line 20, column 20): undefined field 'hots'
+```
+
+### Try a request
+
+[`tessera eval`](../reference/cli.md#tessera-eval) shows how the policy decides a request that you describe, rule by rule, without Envoy. A request to the admin pages from the office network is allowed by `admin-from-office`:
+
+```sh
+tessera eval --config config.yaml --ip 203.0.113.7 --host www.example.com --path /admin/users
+```
+
+```text
+client.ip     203.0.113.7
+request.path  "/admin/users"
+
+blocked-networks   false          Networks blocked during an incident.
+admin-from-office  true -> allow
+
+decision: allow (rule admin-from-office, reason rule)
+```
+
+The same request from another network goes on to `admin`, which denies it:
+
+```sh
+tessera eval --config config.yaml --ip 192.0.2.10 --host www.example.com --path /admin/users
+```
+
+```text
+client.ip     192.0.2.10
+request.path  "/admin/users"
+
+blocked-networks   false         Networks blocked during an incident.
+admin-from-office  false
+admin              true -> deny
+
+decision: deny (rule admin, reason rule)
+response: status 403
+```
+
+`--ip` sets `client.ip` directly, so `client_ip` does not apply. The output lists the attributes that the conditions read, then each rule up to the one that decides ([The output](../reference/cli.md#the-output)).
+
+## Next steps
+
+- [Set the client address](./client-address.md): make `client.ip` the address of the client, behind load balancers and proxies.
+- [Use sets](./sets.md): keep lists of networks, AS numbers or hosts apart from the rules.
+- [Enrich requests](./enrichments.md): write rules on the country, the autonomous system and the client software.
+- [Shape responses and logs](./responses-and-logs.md): what a denied client gets, and what tessera logs once the rules decide.

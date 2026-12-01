@@ -4,7 +4,9 @@ description: "Every Prometheus metric that tessera serve exports on the admin li
 
 # Metrics reference
 
-`tessera serve` exports Prometheus metrics on the admin listener, at [`/metrics`](./admin-endpoints.md#metrics). This page lists every metric of **tessera**'s own, whose name starts with `tessera_`, with its type and its labels, describes the [custom metrics](#custom-metrics) that the configuration defines, and names the standard Go and process metrics exported next to them. Metric names, types and labels are part of the [public interface](./versioning.md#public-interface) of tessera.
+`tessera serve` exports Prometheus metrics on the admin listener, at [`/metrics`](./admin-endpoints.md#metrics). This page lists every built-in metric of **tessera**, whose name starts with `tessera_`, with its type and labels. Metric names, types, labels and buckets are part of the [public interface](./versioning.md#public-interface).
+
+The page also describes the [custom metrics](#custom-metrics) that the configuration defines, and the standard [Go and process metrics](#go-and-process-metrics). [Monitor with Prometheus](../guide/monitoring.md) shows how to scrape these metrics, query them and alert on them.
 
 | Metric | Type | Labels |
 | --- | --- | --- |
@@ -34,7 +36,7 @@ description: "Every Prometheus metric that tessera serve exports on the admin li
 | [`tessera_custom_metric_errors_total`](#tessera-custom-metric-errors-total) | counter | `metric`, `expression`, `cause` |
 | [`tessera_custom_metric_dropped_total`](#tessera-custom-metric-dropped-total) | counter | none |
 
-Every series of these metrics exists from startup, at zero for a counter: the values of the labels come from the configuration and from fixed lists, never from a request, so the number of series depends on the configuration alone. A thousand hosts, paths or client addresses add no series. The [custom metrics](#custom-metrics) are the exception: the values of their labels are what your expressions compute for each request, and their series appear as tessera counts them, up to a ceiling that you set.
+Every series of these metrics exists from startup, at zero for a counter. Label values come from the configuration and from fixed lists, never from a request, so the number of series depends on the configuration alone. A thousand hosts, paths or client addresses add no series. The [custom metrics](#custom-metrics) are the exception. Their label values are what your expressions compute for each request, and their series appear as tessera counts them, up to a ceiling that you set.
 
 ## Build and configuration
 
@@ -64,7 +66,7 @@ tessera config print --config config.yaml | sha256sum
 tessera_config_info{hash="66a168e11ca8bdba0135ae646185cab69b3492ea9cb88b4c163b11d838816190"} 1
 ```
 
-`tessera config print` writes every value that contains an [environment variable substitution](./configuration.md#environment-variables) as `[REDACTED]`, so the hash never depends on a secret, and it does not change when only the value of such a variable changes. A relative socket path in [`server.listen`](./configuration.md#server-listen) is printed as an absolute path, which depends on the directory of the configuration file: compute the hash on the file that tessera reads, where it reads it.
+`tessera config print` writes every value that contains an [environment variable substitution](./configuration.md#environment-variables) as `[REDACTED]`, so the hash never depends on a secret, and it does not change when only the value of such a variable changes. A relative socket path in [`server.listen`](./configuration.md#server-listen) is printed as an absolute path, which depends on the directory of the configuration file: compute the hash on the file that tessera reads, where it reads it. The output of `tessera config print` is not part of the [public interface](./versioning.md#public-interface), so the same file can have another hash in another release: compute it with the version that runs.
 
 ## gRPC listener
 
@@ -106,7 +108,7 @@ tessera_decisions_total{action="deny",enforced="true",reason="default",rule="def
 **Labels:** `action`\
 **Buckets:** `0.000025`, `0.00005`, `0.0001`, `0.00025`, `0.0005`, `0.001`, `0.0025`, `0.005`, `0.01`, `0.025`, `0.05`, `0.1`
 
-The time of a decision, by `action`, `allow` or `deny`: from when tessera received the call of Envoy to the decision, the reading of the request and of its client address, the evaluation of the rules and of the [upstream headers](./configuration.md#upstream-headers) included. It does not count the recording of the decision, nor the time of the call in the network.
+The time of a decision, by `action`, `allow` or `deny`. It runs from when tessera received Envoy's call to the decision, and includes reading the request and its client address, and evaluating the rules and the [upstream headers](./configuration.md#upstream-headers). It does not count the recording of the decision, nor the time of the call in the network.
 
 The rate of the sum over both actions, such as `sum(rate(tessera_decision_duration_seconds_sum[5m]))`, is the average number of decisions in progress over that window, as this histogram measures them.
 
@@ -146,7 +148,13 @@ A failure that `&&` or `||` absorbs does not make the condition indeterminate, a
 **Type:** counter\
 **Labels:** none
 
-The [`decision`](./logs.md#decision) events that tessera dropped instead of writing them: because their queue was full, as when standard output is slower than the decisions, because the output was closed at the end of a shutdown, or because a write to standard output failed. See [The queue of decision events](./logs.md#the-queue-of-decision-events).
+The [`decision`](./logs.md#decision) events that tessera dropped instead of writing them, because:
+
+- their queue was full, as when standard output is slower than the decisions;
+- the output was closed at the end of a shutdown;
+- a write to standard output failed.
+
+See [The queue of decision events](./logs.md#the-queue-of-decision-events).
 
 ### `tessera_upstream_header_errors_total`
 
@@ -219,7 +227,7 @@ The checks of the file of a set, the load at startup included, by result. Each s
 **Labels:** `set`, `type`, `source`\
 **Buckets:** `0.0001`, `0.001`, `0.01`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`, `30`, `60`
 
-The time of each check of the file of a set that [`tessera_set_refreshes_total`](#tessera-set-refreshes-total) counts, whatever its result, the load at startup included: the reading of the state of the file and, when it has to be read, the reading of the file and the building of the new copy. A check that trusts the state of an unchanged file reads no content.
+The time of each check of a set file that [`tessera_set_refreshes_total`](#tessera-set-refreshes-total) counts, whatever its result, the load at startup included. A check reads the state of the file and, when it has to, reads the file and builds the new copy. A check that trusts the state of an unchanged file reads no content.
 
 ## Enrichments
 
@@ -267,7 +275,7 @@ A check that fails is counted at each `refresh` for as long as the file stays th
 **Labels:** `database`\
 **Buckets:** `0.0001`, `0.001`, `0.01`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`, `30`, `60`
 
-The time of each check of the file of a database that [`tessera_enrichment_database_refreshes_total`](#tessera-enrichment-database-refreshes-total) counts, whatever its result, the load at startup included: the reading of the state of the file and, when it has to be read, the reading of the file and the checks of the database.
+The time of each check of a database file that [`tessera_enrichment_database_refreshes_total`](#tessera-enrichment-database-refreshes-total) counts, whatever its result, the load at startup included. A check reads the state of the file and, when it has to, reads the file and checks the database.
 
 ### `tessera_enrichment_user_agent_cache_lookups_total`
 
@@ -281,7 +289,7 @@ The lookups of a user-agent header in the cache of the analysis, one for each de
 | `hit` | Found the record of the header in the cache: tessera did not analyze it. |
 | `miss` | Did not find it: tessera analyzed the header, and put its record in the cache unless other decisions were using the cache at that moment. |
 
-`rate(tessera_enrichment_user_agent_cache_lookups_total{result="hit"}[5m])` divided by the rate of all lookups is the share of the decisions that found their header in the cache: a low share with a cache that stays full means that clients send more different headers than it holds.
+`rate(tessera_enrichment_user_agent_cache_lookups_total{result="hit"}[5m])` divided by the rate of all lookups is the share of decisions that found their header in the cache. A low share with a cache that stays full means that clients send more different headers than it holds.
 
 ### `tessera_enrichment_user_agent_cache_entries`
 
@@ -292,7 +300,7 @@ The headers whose records the cache holds, read at each scrape. It never exceeds
 
 ## Custom metrics
 
-The custom metrics are the counters of the decisions that [`metrics.custom`](./configuration.md#metrics-custom) defines: each one is a counter named `tessera_x_<name>_total`, with the labels of [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) and the `# HELP` text of [`metrics.custom.<name>.description`](./configuration.md#metrics-custom-name-description). No metric of tessera's own starts with `tessera_x_`. Without `metrics.custom`, `/metrics` has no custom metric and none of the four metrics of this section. [Count decisions with custom metrics](../guide/custom-metrics.md) shows how to write them.
+The custom metrics are the counters of the decisions that [`metrics.custom`](./configuration.md#metrics-custom) defines: each one is a counter named `tessera_x_<name>_total`, with the labels of [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels) and the `# HELP` text of [`metrics.custom.<name>.description`](./configuration.md#metrics-custom-name-description). No built-in metric starts with `tessera_x_`. Without `metrics.custom`, `/metrics` has no custom metric and none of the four metrics of this section. [Count decisions with custom metrics](../guide/custom-metrics.md) shows how to write them.
 
 ```text
 # HELP tessera_x_geo_decisions_total Decisions by host, continent and country.
@@ -310,7 +318,7 @@ tessera_x_geo_decisions_total{action="deny",continent="-",country="-",host="othe
 
 tessera answers Envoy first, and counts the decision in the custom metrics afterwards, in the background, so that the response never waits for them:
 
-1. After the decision, its metrics and its [`decision`](./logs.md#decision) event, tessera puts the decision in a queue of at most 4096 decisions and 8 MiB of their requests, an estimate of the memory that each holds: the bytes of its method, host, path, query and headers, an eighth more for the rounding of the memory, a fixed amount for each header and a fixed amount for the rest.
+1. After the decision, its metrics and its [`decision`](./logs.md#decision) event, tessera puts the decision in a queue of at most 4096 decisions and 8 MiB of their requests. The size of a request is an estimate of the memory that it holds: the bytes of its method, host, path, query and headers, an eighth more for memory rounding, a fixed amount for each header and a fixed amount for the rest.
 2. Workers, as many as the processors that the Go runtime uses (`GOMAXPROCS`), take the decisions from the queue. For each metric, a worker evaluates [`when`](./configuration.md#metrics-custom-name-when), then, when it is true, the labels, with what the decision read: the same request, the same copies of the sets and of the databases, and the records of the enrichments.
 3. A decision that does not fit the queue is dropped: no custom metric counts it, [`tessera_custom_metric_dropped_total`](#tessera-custom-metric-dropped-total) counts it, and [`custom_metrics_dropped`](./logs.md#custom-metrics-dropped) reports it. tessera never waits for room in the queue.
 4. During a shutdown, the workers stop once the calls in progress have finished or been cancelled (see [Signals of `serve`](./cli.md#signals-of-serve)), and the decisions still in the queue are not counted, nor dropped.
@@ -362,4 +370,4 @@ The decisions that no custom metric counted because their queue was full (see [W
 - `go_*`: the Go runtime, such as `go_goroutines`, `go_threads`, `go_info`, `go_gc_duration_seconds` and the `go_memstats_*` memory statistics;
 - `process_*`: the process, such as `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_open_fds` and `process_start_time_seconds`. Which `process_*` metrics exist depends on the operating system.
 
-A scrape reads the `tessera_*` metrics from the counters, gauges and histograms that tessera keeps in memory, and the `go_*` and `process_*` metrics from the statistics of the process itself: from the Go runtime for `go_*`, and from the operating system for `process_*`. There are no metrics about the scrapes themselves.
+A scrape reads the `tessera_*` metrics from the counters, gauges and histograms that tessera keeps in memory. It reads the `go_*` metrics from the Go runtime, and the `process_*` metrics from the operating system. There are no metrics about the scrapes themselves.

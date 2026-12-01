@@ -1,36 +1,54 @@
 ---
-description: "How to count the decisions of tessera by host, country, autonomous system, bot or any other attribute with custom metrics, keep their series few, check them with tessera eval, and size Prometheus for them."
+description: "Count tessera decisions by host, country, autonomous system, bot or rule with custom metrics, keep their series few, and size Prometheus for them."
 ---
 
 # Count decisions with custom metrics
 
-This page shows how to count the decisions of **tessera** in metrics of your own, by host, continent and country, autonomous system, bot, rule or any other attribute that an expression reads, with [`metrics.custom`](../reference/configuration.md#metrics-custom): it gives recipes for the common cases, shows how to check a metric with `tessera eval`, how to keep its series few, and how to size Prometheus for them.
+Count the decisions of **tessera** by host, country, autonomous system, bot or any other attribute that an expression reads, with custom metrics declared in [`metrics.custom`](../reference/configuration.md#metrics-custom). At the end, Prometheus scrapes counters whose series you have bounded and checked.
 
-The [metrics of tessera's own](../reference/metrics.md) count the decisions by rule, action and reason, and never by a value that a client writes. A custom metric counts them by the values of labels that your expressions compute, which can be what a client writes, such as the host: you choose its labels, and tessera bounds its series with a ceiling that you set.
+The [built-in metrics](../reference/metrics.md) count the decisions by rule, action and reason, and never by a value that a client writes. A custom metric counts them by labels that your expressions compute, which can be what a client writes, such as the host. You choose its labels, and tessera bounds its series with a ceiling that you set.
 
 ## Define a metric
 
-Each metric under `metrics.custom` is a counter of the decisions, exported on `/metrics` as `tessera_x_<name>_total`. Its [`labels`](../reference/configuration.md#metrics-custom-name-labels) are expressions whose results are strings, its optional [`when`](../reference/configuration.md#metrics-custom-name-when) selects the decisions that it counts, and [`max_series`](../reference/configuration.md#metrics-custom-name-max-series) is the most series that it holds. The expressions read what a [decision field](../reference/configuration.md#log-decision-fields) reads, and the outcome of the decision, [`decision`](../reference/expressions.md#decision):
+Each metric under `metrics.custom` is a counter of decisions, exported on `/metrics` as `tessera_x_<name>_total`:
+
+- its [`labels`](../reference/configuration.md#metrics-custom-name-labels) are expressions whose results are strings;
+- its optional [`when`](../reference/configuration.md#metrics-custom-name-when) selects the decisions that it counts;
+- [`max_series`](../reference/configuration.md#metrics-custom-name-max-series) is the most series that it holds.
+
+The expressions read what a [decision field](../reference/configuration.md#log-decision-fields) reads, and the outcome of the decision, [`decision`](../reference/expressions.md#decision):
 
 <<< @/examples/custom-metrics.yaml{yaml}
 
-`geo_decisions` counts every decision, by host, continent, country and action; `asn_denials` counts the denials only, by host, watched autonomous system and rule. The hosts that the set `served_hosts` does not hold count as `other`, and so do the autonomous systems that `watched_asns` does not hold: each label has a bounded number of values.
+`geo_decisions` counts every decision, by host, continent, country and action. `asn_denials` counts the denials only, by host, watched autonomous system and rule. The hosts that the set `served_hosts` does not hold count as `other`, and so do the autonomous systems that `watched_asns` does not hold. Each label then has a bounded number of values.
 
-tessera answers Envoy first, then counts the decision in the background: the response never waits for the custom metrics (see [When tessera counts](../reference/metrics.md#when-tessera-counts)). A label whose expression fails or gives an empty string has the value `-`: leave it out with a matcher such as `country!="-"`, as in `sum by (country) (rate(tessera_x_geo_decisions_total{action="deny",country!="-"}[5m]))`, the rate of the denials of each country.
+tessera answers Envoy first, then counts the decision in the background, so the response never waits for the custom metrics ([When tessera counts](../reference/metrics.md#when-tessera-counts)). A label whose expression fails or gives an empty string has the value `-`. Leave it out with a matcher such as `country!="-"`, as in `sum by (country) (rate(tessera_x_geo_decisions_total{action="deny",country!="-"}[5m]))`, the rate of denials by country.
 
 ## Check a metric
 
-[`tessera eval`](../reference/cli.md#custom-metrics) shows, for a request that you describe, the series that each metric counts it in, with the labels whose expressions failed and their causes, or why a metric does not count it:
+[`tessera eval`](../reference/cli.md#custom-metrics) shows, for a request that you describe, the series that each metric counts it in. It also names the labels whose expressions failed, with their causes, or says why a metric does not count the request. With the configuration above, in `custom-metrics.yaml`, and its example databases:
 
 ```sh
 tessera eval --config custom-metrics.yaml --ip 198.51.100.7 --host api.example.com
 ```
 
-[`tessera config validate`](../reference/cli.md#tessera-config-validate) warns about a label whose value can be an attribute whose values clients choose, such as `request.host`, and prints the largest number of series of each metric and of all of them.
+```text
+asn.number  64500
+
+hosting-networks  true -> deny  Networks of hosting providers.
+
+decision: deny (rule hosting-networks, reason rule)
+response: status 403
+
+tessera_x_asn_denials_total{asn="64500",host="other",rule="hosting-networks"}
+tessera_x_geo_decisions_total{action="deny",continent="NA",country="US",host="other"}
+```
+
+[`tessera config validate`](../reference/cli.md#tessera-config-validate) prints the most series that each metric can hold, and their sum. It warns about a label whose value can be an attribute that clients choose, such as `request.host`.
 
 ## Recipes
 
-Each recipe gives the labels or the condition to add to a metric. The series of a metric are at most the product of the numbers of values of its labels: see [Keep the series few](#keep-the-series-few).
+Each recipe gives the labels or the condition to add to a metric. A metric has at most as many series as the product of how many values each label has ([Keep the series few](#keep-the-series-few)).
 
 ### Every host
 
@@ -45,7 +63,13 @@ metrics:
       max_series: 2000
 ```
 
-The host is what the client writes, so a client that sends random hosts adds series until the metric is full, and `tessera config validate` warns about it. Prefer the next recipe when you know your hosts.
+The host is what the client writes, so a client that sends random hosts adds series until the metric is full. `tessera config validate` warns about it:
+
+```text
+tessera: warning: metrics.custom.host_decisions.labels.host (line 6, column 15): the label reads request.host, whose values clients choose: only max_series bounds its series
+```
+
+Prefer the next recipe when you know your hosts.
 
 ### Only some hosts
 
@@ -100,7 +124,7 @@ metrics:
       max_series: 1100
 ```
 
-There are about 250 country codes. The continent is a function of the country, so it adds no series next to it: about 250 countries, `unknown` and `-`, by two actions, stay under 600 series. `unknown` is an address that the database does not have, and `-` a request without a client address, which [`tessera_custom_metric_errors_total`](../reference/metrics.md#tessera-custom-metric-errors-total) counts.
+There are about 250 country codes. The continent is a function of the country, so it adds no series next to it: about 250 countries, `unknown` and `-`, by two actions, stay under 600 series. `unknown` is an address that the database does not have. `-` is a request without a client address, which [`tessera_custom_metric_errors_total`](../reference/metrics.md#tessera-custom-metric-errors-total) counts.
 
 ### Watched autonomous systems
 
@@ -124,7 +148,7 @@ metrics:
       max_series: 8
 ```
 
-Never write `string(asn.number)` without a set: tens of thousands of autonomous systems announce routes on the internet, and a label on all of them fills any `max_series`.
+Never write `string(asn.number)` without a set. Tens of thousands of autonomous systems announce routes on the internet, and a label on all of them fills any `max_series`.
 
 ### Groups of autonomous systems
 
@@ -166,7 +190,7 @@ metrics:
       max_series: 50
 ```
 
-`decision.rule` has a value for each rule that can decide, and `default`. With [`policy.mode: audit`](../reference/configuration.md#policy-mode), tessera does not enforce the denials, and `decision.enforced` is `false`: add the label `enforced: string(decision.enforced)` to tell them apart.
+`decision.rule` has a value for each rule that can decide, and `default`. With [`policy.mode: audit`](../reference/configuration.md#policy-mode), tessera does not enforce the denials, and `decision.enforced` is `false`. Add the label `enforced: string(decision.enforced)` to tell them apart.
 
 ### Bots
 
@@ -206,22 +230,26 @@ metrics:
 
 ## Keep the series few
 
-A series is a combination of the values of the labels of a metric: the series are at most the product of the numbers of values of the labels, and fewer when a label is a function of another, as the continent is of the country. Prometheus keeps each series of each replica of tessera, so count them before you add a label:
+A series is one combination of label values. A metric has at most as many series as the product of how many values each label has. It has fewer when a label is a function of another, as the continent is of the country. Prometheus keeps each series of each tessera replica, so count them before you add a label:
 
 - **A label that clients choose** has as many values as they send: the host, the path, the method, a header, the client address, the city. Bound it with a set, a list or a `? :` that gives fixed values, as the recipes do, or count it in the [`decision`](../reference/logs.md#decision) events with [`log.decision_fields`](../reference/configuration.md#log-decision-fields) instead.
 - **Two labels multiply.** Country and autonomous system are a true product: one autonomous system can appear in many countries.
 - **A rule label** has a value for each rule; with `when` on the denials only, it multiplies only them.
 - **`max_series` is the ceiling, not the target.** A metric that reaches it counts no new combination: [`tessera_custom_metric_overflow_total`](../reference/metrics.md#tessera-custom-metric-overflow-total) grows, and [`custom_metric_overflow`](../reference/logs.md#custom-metric-overflow) reports it. Which series a full metric holds depends on the order of the decisions, and differs between replicas.
 
-Alert before a metric is full, with [`tessera_custom_metric_series`](../reference/metrics.md#tessera-custom-metric-series), such as `tessera_custom_metric_series{metric="geo_decisions"} > 4000` for a `max_series` of `5000`, and when it overflows, with `rate(tessera_custom_metric_overflow_total[5m]) > 0`.
+Alert before a metric is full, with [`tessera_custom_metric_series`](../reference/metrics.md#tessera-custom-metric-series), such as `tessera_custom_metric_series{metric="geo_decisions"} > 4000` for a `max_series` of `5000`. The alert `TesseraCustomMetricOverflow` of [Monitor with Prometheus](./monitoring.md#alerts) fires when a metric overflows.
 
 ## Keep private values off `/metrics`
 
-`/metrics` has no authentication: anyone who reaches the admin listener reads the values of the labels. A label on `client.ip` or on a header publishes the addresses of the clients or what they send. The expressions of a custom metric cannot read the query or a [secret header](../reference/configuration.md#secret-headers), and read the other headers only by a literal name (see [Custom metrics](../reference/expressions.md#custom-metrics)).
+`/metrics` has no authentication: anyone who reaches the admin listener reads the label values. A label on `client.ip` or on a header publishes the clients' addresses, or what they send. The expressions of a custom metric cannot read the query or a [secret header](../reference/configuration.md#secret-headers), and read the other headers only by a literal name ([Custom metrics](../reference/expressions.md#custom-metrics)).
 
 ## Size Prometheus
 
-A scrape returns every series of tessera: those of its own, and at most the sum of the `max_series` of the custom metrics, which `tessera config validate` prints:
+A scrape returns every tessera series: the built-in ones, and at most the sum of the custom metrics' `max_series`, which `tessera config validate` prints. With the configuration of [Define a metric](#define-a-metric):
+
+```sh
+tessera config validate --config custom-metrics.yaml
+```
 
 ```text
 tessera_x_asn_denials_total: at most 2000 series
@@ -230,7 +258,7 @@ custom metrics: at most 7000 series
 configuration valid
 ```
 
-When a scrape returns more samples than the `sample_limit` of its scrape configuration, Prometheus drops the whole scrape, the metrics of tessera's own included. Set `sample_limit` above that sum plus the series of tessera's own, which a scrape of `/metrics` at startup counts:
+When a scrape returns more samples than the `sample_limit` of its scrape configuration, Prometheus drops the whole scrape, the built-in metrics included. Set `sample_limit` above that sum plus the built-in series, which you count in a scrape of `/metrics` at startup:
 
 ```yaml [prometheus.yml]
 scrape_configs:
@@ -242,6 +270,30 @@ scrape_configs:
 
 ## Under overload
 
-The workers that count the custom metrics share the processors with the decisions. When the processors are saturated, the queue of the custom metrics fills up, and tessera drops decisions from it instead of slowing the responses: the custom metrics then count fewer decisions than [`tessera_decisions_total`](../reference/metrics.md#tessera-decisions-total), and [`tessera_custom_metric_dropped_total`](../reference/metrics.md#tessera-custom-metric-dropped-total) counts the difference. Alert on it, with `rate(tessera_custom_metric_dropped_total[5m]) > 0`, and read the custom metrics of a period with drops as a lower bound.
+The workers that count the custom metrics share the processors with the decisions. When the processors are saturated, the custom metrics' queue fills up, and tessera drops decisions from it instead of slowing the responses. The custom metrics then count fewer decisions than [`tessera_decisions_total`](../reference/metrics.md#tessera-decisions-total), and [`tessera_custom_metric_dropped_total`](../reference/metrics.md#tessera-custom-metric-dropped-total) counts the difference.
 
-Fewer metrics and labels, or more processors, leave the workers more time. [When tessera counts](../reference/metrics.md#when-tessera-counts) describes the queue.
+Alert on the drops, as `TesseraCustomMetricsDropped` of [Monitor with Prometheus](./monitoring.md#alerts) does, and read the custom metrics of a period with drops as a lower bound. Fewer metrics and labels, or more processors, leave the workers more time. [When tessera counts](../reference/metrics.md#when-tessera-counts) describes the queue.
+
+## Verify it
+
+Start tessera with the configuration of [Define a metric](#define-a-metric) and its example databases, and send requests through Envoy. A custom metric has no series until a decision counts in it. [`tessera_custom_metric_series`](../reference/metrics.md#tessera-custom-metric-series) gives each metric's number of series. After a request from `192.0.2.7` to `www.example.com`, and one from `198.51.100.7` to `api.example.com`:
+
+```sh
+curl -s http://127.0.0.1:9090/metrics | grep -E '^tessera_x_|^tessera_custom_metric_series'
+```
+
+```text
+tessera_custom_metric_series{metric="asn_denials"} 1
+tessera_custom_metric_series{metric="geo_decisions"} 2
+tessera_x_asn_denials_total{asn="64500",host="other",rule="hosting-networks"} 1
+tessera_x_geo_decisions_total{action="allow",continent="EU",country="IT",host="www.example.com"} 1
+tessera_x_geo_decisions_total{action="deny",continent="NA",country="US",host="other"} 1
+```
+
+Each series is the one that `tessera eval` names for the same request.
+
+## Next steps
+
+- [Monitor with Prometheus](./monitoring.md): scrape the admin listener, and alert on overflows and drops.
+- [Metrics reference](../reference/metrics.md#custom-metrics): how tessera exports custom metrics, and their support metrics.
+- [Expression language](../reference/expressions.md#custom-metrics): what the expressions of a custom metric can read.

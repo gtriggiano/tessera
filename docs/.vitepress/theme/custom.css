@@ -1,6 +1,7 @@
 /* Brand fonts, served with the site (fonts/, SIL OFL 1.1, Latin subset):
    Chakra Petch for the wordmark and headings, JetBrains Mono for code. The
-   body font, Inter, comes with the default theme. */
+   body font, Inter, comes with the default theme. The site publishes the
+   licenses of the three fonts from docs/public/fonts/. */
 @font-face {
   font-family: 'Chakra Petch';
   font-style: normal;

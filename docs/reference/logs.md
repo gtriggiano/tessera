@@ -80,7 +80,12 @@ The first event of `tessera serve`, written before any listener opens. It is the
 
 ### `config_warning`
 
-A problem of the configuration that does not make it invalid: a set, a database or the analysis of the user-agent header that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads, or a label of a custom metric whose value can be an attribute whose values clients choose (see [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels)). `tessera serve` writes one event for each warning, in the order of the file, right after `starting`, and [`tessera config validate`](./cli.md#tessera-config-validate) prints the same warnings.
+A configuration problem that does not make the file invalid:
+
+- a set, a database or the analysis of the user-agent header that no rule, [upstream header](./configuration.md#upstream-headers), [decision field](./configuration.md#log-decision-fields) or [custom metric](./configuration.md#metrics-custom) reads;
+- a custom metric label whose value can be an attribute that clients choose (see [`metrics.custom.<name>.labels`](./configuration.md#metrics-custom-name-labels)).
+
+`tessera serve` writes one event for each warning, in the order of the file, right after `starting`. [`tessera config validate`](./cli.md#tessera-config-validate) prints the same warnings.
 
 ```text
 ts=2026-11-22T10:15:00.124Z level=warn msg=config_warning key=sets.office warning="the set is not used by any rule, upstream header, decision field or custom metric"
@@ -90,7 +95,7 @@ ts=2026-11-22T10:15:00.124Z level=warn msg=config_warning key=metrics.custom.geo
 | Field | Value |
 | --- | --- |
 | `key` | The key of the configuration that the warning is about, such as `sets.office`, `enrichment.asn`, `enrichment.user_agent` or `metrics.custom.geo_decisions.labels.host`. |
-| `warning` | The problem: `the set is not used by any rule, upstream header, decision field or custom metric`, `the database is not used by any rule, upstream header, decision field or custom metric`, `the enrichment is not used by any rule, upstream header, decision field or custom metric`, or `the label reads <attribute>, whose values clients choose: only max_series bounds its series`, where `<attribute>` is the attribute, such as `request.host`, and `request.headers` for a header. It never repeats a configured value. |
+| `warning` | The problem: `the set is not used by any rule, upstream header, decision field or custom metric`, `the database is not used by any rule, upstream header, decision field or custom metric`, `the enrichment is not used by any rule, upstream header, decision field or custom metric`, or `the label reads <attribute>, whose values clients choose: only max_series bounds its series`, where `<attribute>` is the attribute, such as `request.host`, and `request.headers` for a header. It never repeats a configured value. The text is the current wording: it is not part of the [public interface](./versioning.md#public-interface), and a minor release can change it. |
 
 ### `listening`
 
@@ -152,7 +157,7 @@ A listener stopped accepting connections, and `tessera serve` exits with status 
 
 ### `set_loaded`
 
-A new copy of a [set](./configuration.md#sets) is in use. tessera writes one for each set at startup, sets of `values` included, in the order of the configuration file, after `starting` and the `config_warning` events and before the [`database_loaded`](#database-loaded) events and `listening`. Then it writes one each time a check of the file of a set finds new valid content, which replaces the copy in use (see [`sets.<name>.refresh`](./configuration.md#sets-name-refresh)). A file whose content is that of the copy in use writes no event.
+A new copy of a [set](./configuration.md#sets) is in use. At startup, tessera writes one for each set, sets of `values` included, in the order of the configuration file. These events come after `starting` and the `config_warning` events, and before the [`database_loaded`](#database-loaded) events and `listening`. Then tessera writes one each time a check of the set file finds new valid content, which replaces the copy in use (see [`sets.<name>.refresh`](./configuration.md#sets-name-refresh)). A file whose content equals the copy in use writes no event.
 
 ```text
 ts=2026-11-22T10:15:00.125Z level=info msg=set_loaded set=partners set_type=string set_source=file entries=1250 duration_ms=1.873
@@ -174,7 +179,7 @@ The same event at startup for a set of `values`, in the `json` format:
 
 ### `set_load_failed`
 
-A check of the file of a set failed: the file is missing, cannot be read, or has invalid content, and the copy of the set in use stays. tessera writes the event once for each new failure: when the version of the file or the error differs from those of the previous failure. A check that fails again in the same way, at each [`sets.<name>.refresh`](./configuration.md#sets-name-refresh), writes no event, and [`tessera_set_refreshes_total`](./metrics.md#tessera-set-refreshes-total) counts it, with `result="rejected"` or `result="error"`. After a successful check, the next failure is a new one. A file that is missing or invalid when tessera starts writes no event: tessera does not start (see [`sets`](./configuration.md#sets)).
+A check of the set file failed: the file is missing, cannot be read, or has invalid content. The copy in use stays. tessera writes the event once for each new failure, when the version of the file or the error differs from the previous failure. A check that fails again in the same way, at each [`sets.<name>.refresh`](./configuration.md#sets-name-refresh), writes no event. [`tessera_set_refreshes_total`](./metrics.md#tessera-set-refreshes-total) counts it, with `result="rejected"` or `result="error"`. After a successful check, the next failure is a new one. A file that is missing or invalid when tessera starts writes no event: tessera does not start (see [`sets`](./configuration.md#sets)).
 
 ```text
 ts=2026-11-22T10:20:00.125Z level=warn msg=set_load_failed set=partners set_type=string set_source=file error="line 12 of the file: the value has a control character"
@@ -215,7 +220,7 @@ ts=2026-11-22T10:26:00.125Z level=info msg=set_available set=partners set_type=s
 
 ### `database_loaded`
 
-A new copy of a [database](./configuration.md#enrichment) is in use. tessera writes one for each database at startup, `geo` then `asn`, after the [`set_loaded`](#set-loaded) events and before `listening`. Then it writes one each time a check of the file of a database finds a new valid database, which replaces the copy in use (see [`enrichment.geo.refresh`](./configuration.md#enrichment-geo-refresh)). A file whose content is that of the copy in use writes no event.
+A new copy of a [database](./configuration.md#enrichment) is in use. tessera writes one for each database at startup, `geo` then `asn`, after the [`set_loaded`](#set-loaded) events and before `listening`. Then it writes one each time a check of the database file finds a new valid database, which replaces the copy in use (see [`enrichment.geo.refresh`](./configuration.md#enrichment-geo-refresh)). A file whose content is that of the copy in use writes no event.
 
 ```text
 ts=2026-11-22T10:15:00.125Z level=info msg=database_loaded database=geo database_type=GeoLite2-City build_time=2026-11-17T10:00:00Z duration_ms=61.873
@@ -234,7 +239,7 @@ ts=2026-11-22T10:15:00.125Z level=info msg=database_loaded database=geo database
 
 ### `database_load_failed`
 
-A check of the file of a database failed: the file is missing, cannot be read, is larger than 512 MiB, is not a valid database or is a database of the other kind, and the copy of the database in use stays. tessera writes the event once for each new failure, as [`set_load_failed`](#set-load-failed) does for a set: when the version of the file or the error differs from those of the previous failure. A check that fails again in the same way writes no event, and [`tessera_enrichment_database_refreshes_total`](./metrics.md#tessera-enrichment-database-refreshes-total) counts it, with `result="rejected"` or `result="error"`. A database that is missing or invalid when tessera starts writes no event: tessera does not start (see [`enrichment`](./configuration.md#enrichment)).
+A check of the database file failed: the file is missing, cannot be read, is larger than 512 MiB, is not a valid database, or is a database of the other kind. The copy in use stays. tessera writes the event once for each new failure, as [`set_load_failed`](#set-load-failed) does for a set: when the version of the file or the error differs from the previous failure. A check that fails again in the same way writes no event. [`tessera_enrichment_database_refreshes_total`](./metrics.md#tessera-enrichment-database-refreshes-total) counts it, with `result="rejected"` or `result="error"`. A database that is missing or invalid when tessera starts writes no event: tessera does not start (see [`enrichment`](./configuration.md#enrichment)).
 
 ```text
 ts=2026-11-22T10:20:00.125Z level=warn msg=database_load_failed database=geo error="the file is not a valid MMDB database"
@@ -275,6 +280,7 @@ ts=2026-11-22T10:16:04.512Z level=warn msg=decision request_id=6f1c0f6e-5a1b-4a0
 | The fields of [`log.decision_fields`](./configuration.md#log-decision-fields) | One field for each, by its name, in the order of the names: the value of its expression, a string in both formats, empty when the expression fails. |
 
 - Every field but `audit_rules`, `indeterminate_rules` and `error` is in every `decision` event, in the order of the table. The lists are strings in both formats: rule names contain no comma.
+- A later release can add a field to the `decision` event. A field of `log.decision_fields` with the same name takes precedence over it, and the event carries your field under that name ([Compatible additions](./versioning.md#compatible-additions)).
 - `request_id`, `host`, `method` and `path` come from the request: tessera cuts each of them to 1024 bytes, at a character boundary, and so it cuts the value of a decision field.
 - tessera computes the decision fields only for an event that it writes, before the event enters [its queue](#the-queue-of-decision-events), with what the decision read: the same sets and databases, and the records of the enrichments that a rule computed.
 - The event never holds the query of the request, nor a header, unless a decision field reads the header (see [What is never logged](#what-is-never-logged)).
@@ -317,7 +323,7 @@ ts=2026-11-22T10:16:04.513Z level=warn msg=evaluation_error rule=office cause=cl
 
 ### `custom_metric_overflow`
 
-A [custom metric](./configuration.md#metrics-custom) did not count decisions because it had its [`max_series`](./configuration.md#metrics-custom-name-max-series) series and their combinations of the values of its labels were new. tessera writes the first one at once, then at most one event every 10 seconds for each metric, and the rest when the shutdown ends. [`tessera_custom_metric_overflow_total`](./metrics.md#tessera-custom-metric-overflow-total) counts the same decisions.
+A [custom metric](./configuration.md#metrics-custom) did not count decisions: it had its [`max_series`](./configuration.md#metrics-custom-name-max-series) series, and the decisions had new combinations of label values. tessera writes the first one at once, then at most one event every 10 seconds for each metric, and the rest when the shutdown ends. [`tessera_custom_metric_overflow_total`](./metrics.md#tessera-custom-metric-overflow-total) counts the same decisions.
 
 ```text
 ts=2026-11-22T10:16:04.513Z level=warn msg=custom_metric_overflow metric=geo_decisions overflow=1 overflow_total=1
@@ -331,7 +337,7 @@ ts=2026-11-22T10:16:04.513Z level=warn msg=custom_metric_overflow metric=geo_dec
 
 ### `custom_metrics_dropped`
 
-The queue of the [custom metrics](./metrics.md#when-tessera-counts) was full, and tessera dropped decisions instead of queueing them: no custom metric counted them. tessera writes the first one at once, then at most one event every 10 seconds, and the rest when the shutdown ends. [`tessera_custom_metric_dropped_total`](./metrics.md#tessera-custom-metric-dropped-total) counts the same decisions.
+The [custom metrics](./metrics.md#when-tessera-counts) queue was full, and tessera dropped decisions instead of queueing them: no custom metric counted them. tessera writes the first one at once, then at most one event every 10 seconds, and the rest when the shutdown ends. [`tessera_custom_metric_dropped_total`](./metrics.md#tessera-custom-metric-dropped-total) counts the same decisions.
 
 ```text
 ts=2026-11-22T10:16:04.513Z level=warn msg=custom_metrics_dropped dropped=118 dropped_total=119
@@ -344,7 +350,16 @@ ts=2026-11-22T10:16:04.513Z level=warn msg=custom_metrics_dropped dropped=118 dr
 
 ### `panic_recovered`
 
-tessera recovered from a failure of its own code, and went on serving. During the evaluation of the condition of a rule, the condition is indeterminate, unless `&&` or `\|\|` absorbs the failure; the event comes in both cases. During the evaluation of an [upstream header](./configuration.md#upstream-headers), the header is removed; during that of a [decision field](./configuration.md#log-decision-fields), the field is empty; and during that of an expression of a [custom metric](./configuration.md#metrics-custom), its `when` leaves the decision out of the metric, or its label has the value `-`: the event has an empty `rule`. Anywhere else in the handling of a call, the call fails without a decision (see [Failure modes](./failure-modes.md)). Anywhere else while tessera counts a decision in the custom metrics, the metrics that it has not counted the decision in yet do not count it. tessera writes the first one at once, then at most one event every 10 seconds for each rule, and the rest when the shutdown ends.
+tessera recovered from a failure of its own code, and went on serving. The effect depends on where the failure happened:
+
+- in a rule condition, the condition is indeterminate, unless `&&` or `\|\|` absorbs the failure; the event comes in both cases;
+- in an [upstream header](./configuration.md#upstream-headers), the header is removed;
+- in a [decision field](./configuration.md#log-decision-fields), the field is empty;
+- in a [custom metric](./configuration.md#metrics-custom) expression, its `when` leaves the decision out of the metric, or its label has the value `-`;
+- anywhere else while tessera handles a call, the call fails without a decision (see [Failure modes](./failure-modes.md));
+- anywhere else while tessera counts a decision in the custom metrics, the metrics that have not counted it yet do not count it.
+
+Outside a rule condition, the event has an empty `rule`. tessera writes the first one at once, then at most one event every 10 seconds for each rule, and the rest when the shutdown ends.
 
 | Field | Value |
 | --- | --- |

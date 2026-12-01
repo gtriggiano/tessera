@@ -1,10 +1,10 @@
 ---
-description: "The expression language of the rule conditions, the upstream headers, the decision fields and the custom metrics: attributes and their types, functions, sets, enrichments, operators, indeterminate conditions, errors and limits."
+description: "Every attribute, function and limit of the expressions in rule conditions, upstream headers, decision fields and custom metrics."
 ---
 
 # Expression language reference
 
-**tessera** reads four kinds of expressions of the [Common Expression Language](https://cel.dev/) (CEL): the condition of each rule, [`policy.rules[].when`](./configuration.md#policy-rules-when), the value of each upstream header, [`upstream.headers`](./configuration.md#upstream-headers), the value of each decision field, [`log.decision_fields`](./configuration.md#log-decision-fields), and the condition and the labels of each custom metric, [`metrics.custom`](./configuration.md#metrics-custom). This page lists the attributes that an expression reads, the functions and operators it can use, the sets it can look values up in, the enrichments that describe the client address and the client software, what happens when it cannot be evaluated, and its limits. [Write policy rules](../guide/policy-rules.md) shows how to combine conditions into a policy.
+**tessera** reads expressions of the [Common Expression Language](https://cel.dev/) (CEL) in four places: [rule conditions](./configuration.md#policy-rules-when), [upstream headers](./configuration.md#upstream-headers), [decision fields](./configuration.md#log-decision-fields) and [custom metrics](./configuration.md#metrics-custom). This page lists what an expression reads and calls, what happens when it fails, and its limits. The expression language is part of the [public interface](./versioning.md#public-interface).
 
 | Expression | Result | Evaluated | When it fails |
 | --- | --- | --- | --- |
@@ -14,7 +14,12 @@ description: "The expression language of the rule conditions, the upstream heade
 | [The condition of a custom metric](#custom-metrics) | `bool` | After the decision, for every decision. | The metric does not count the decision. |
 | [A label of a custom metric](#custom-metrics) | `string` | After the decision, for every decision that the metric counts. | The value of the label is `-`. |
 
-They read the same attributes, except what a [decision field](#decision-fields) and a [custom metric](#custom-metrics) cannot read, and [`decision`](#decision), which only a custom metric reads, with the same functions, limits and errors, and all the expressions of one decision read the same request, the same copies of the sets and of the databases, and the same records of the enrichments: those of the client address and of the user-agent header.
+The five kinds of the table share the same attributes, functions, limits and errors, with two exceptions:
+
+- a [decision field](#decision-fields) and a [custom metric](#custom-metrics) cannot read the query, a secret header, or a header by a computed name;
+- only a custom metric reads [`decision`](#decision).
+
+Within one decision, every expression reads the same request, the same copies of the sets and databases, and the same enrichment records: those of the client address and of the `user-agent` header. [Write policy rules](../guide/policy-rules.md) shows how to combine conditions into a policy.
 
 ## Conditions
 
@@ -40,7 +45,13 @@ tessera evaluates the upstream headers after the decision, for every request tha
 
 The value of a decision field is an expression whose result is a string, as for an upstream header. tessera evaluates it after the decision, only for a [`decision`](./logs.md#decision) event that it writes, and writes an empty value when it fails.
 
-A decision field is written to the logs, so it cannot read what tessera never logs (see [What is never logged](./logs.md#what-is-never-logged)): the query, a [secret header](./configuration.md#secret-headers), in any spelling and case, and the map `request.headers` otherwise than by a literal name, which leaves every other header unread. Each such read is a configuration error at the position of `request`:
+A decision field is written to the logs, so it cannot read what tessera never logs (see [What is never logged](./logs.md#what-is-never-logged)):
+
+- the query;
+- a [secret header](./configuration.md#secret-headers), in any spelling and case;
+- the map `request.headers` otherwise than by a literal name, which leaves every other header unread.
+
+Each such read is a configuration error at the position of `request`:
 
 | Expression | Error |
 | --- | --- |
@@ -53,7 +64,7 @@ A header named by a literal reads as in a condition: `request.headers["user-agen
 
 ## Custom metrics
 
-A custom metric of [`metrics.custom`](./configuration.md#metrics-custom) has two kinds of expressions: its condition, [`when`](./configuration.md#metrics-custom-name-when), whose result is a bool, and the value of each of its [labels](./configuration.md#metrics-custom-name-labels), whose result is a string, as for an upstream header. tessera evaluates them after the decision, for every decision, an allow or a denial: first the condition, then, when it is true, the labels, in the order of their names.
+A custom metric of [`metrics.custom`](./configuration.md#metrics-custom) has two kinds of expressions. Its condition, [`when`](./configuration.md#metrics-custom-name-when), gives a bool. The value of each of its [labels](./configuration.md#metrics-custom-name-labels) gives a string, as for an upstream header. tessera evaluates them after every decision, an allow or a denial: first the condition, then, when it is true, the labels, in the order of their names.
 
 ```text
 decision.action == "deny" && !ua.is_bot
@@ -107,7 +118,7 @@ tessera reads the request as Envoy describes it, and changes it only as follows:
 
 - **Host.** A port is a `:` followed by digits at the end: `api.example.com:8443` becomes `api.example.com`. Anything else after the last `:` is not a port and stays, so that the host matches no host written in its usual form. An IPv6 address keeps its brackets: `[2001:db8::1]`. A trailing dot stays: `www.example.com.` is not `www.example.com`. Only the letters `A` to `Z` change case.
 - **Method.** Only the letters `a` to `z` change case.
-- **Path and query.** The path is not decoded and not normalized: tessera sees `/a/../b` and `%2F` as Envoy sends them. Let Envoy normalize the path, as [Request paths](./grpc-api.md#request-paths) describes.
+- **Path and query.** The path is not decoded and not normalized: tessera sees `/a/../b` and `%2F` as Envoy sends them. Let Envoy normalize the path, as [Normalize the path](../guide/connect-envoy.md#normalize-the-path) describes.
 - **Headers.** Envoy joins the values of a repeated header with a comma, without a space: two `x-tag` headers `a` and `b` give `request.headers["x-tag"] == "a,b"`. The map holds the pseudo-headers too, such as `:authority` and `:path`. Values keep their case.
 - **Request ID.** `request.id` is the value of the `x-request-id` header. Envoy generates one for a request that has none, unless its `generate_request_id` is `false`, and by default replaces the one that a client sends on a request from outside: its `preserve_external_request_id` keeps it.
 - **Text.** A byte that is not valid UTF-8 becomes `!`, in every attribute, as Envoy does in the headers it sends.
@@ -164,7 +175,7 @@ The standard functions and macros of CEL are available, among them:
 request.path.startsWith("/admin") && !sets.office.contains(client.ip)
 ```
 
-On an area set, `contains` takes the location of [`geo`](#geo), and needs [`enrichment.geo`](./configuration.md#enrichment-geo). A point exactly on the edge of a polygon can be inside or outside, always the same for the same point; [`sets.<name>.file`](./configuration.md#sets-name-file) describes the polygons and the rule. When the record of the client address has no location, `geo.location` is absent and `contains` answers `false`, without an error: an address that the database does not place is in no area, so a `deny` rule on an area does not deny it, as a rule on `geo.country.code` does not deny an address that the database does not have. Write a rule on `!has(geo.location)` to decide such addresses. Every other failure of the argument still makes the condition indeterminate: without a client address, with the cause `client_ip_missing`, and when the lookup in the database fails, with the cause `database_error`.
+On an area set, `contains` takes the location of [`geo`](#geo), and needs [`enrichment.geo`](./configuration.md#enrichment-geo). A point exactly on the edge of a polygon can be inside or outside, always the same for the same point; [`sets.<name>.file`](./configuration.md#sets-name-file) describes the polygons and the rule. When the client address record has no location, `geo.location` is absent and `contains` answers `false`, without an error. An address that the database does not place is in no area, so a `deny` rule on an area does not deny it, as a rule on `geo.country.code` does not deny an address that the database does not have. Write a rule on `!has(geo.location)` to decide such addresses. Every other failure of the argument still makes the condition indeterminate: without a client address, with the cause `client_ip_missing`, and when the lookup in the database fails, with the cause `database_error`.
 
 A set is not a value: `sets.<name>` alone, `sets`, `has(sets.<name>)`, a comparison of sets and a list of sets are errors. So are an argument of another type, such as `sets.office.contains("192.0.2.10")` for a `cidr` set, and a set that [`sets`](./configuration.md#sets) does not declare (see [Errors](#errors)). `s.contains(t)` on strings stays the standard function.
 
@@ -311,7 +322,7 @@ The evaluation of a condition fails when it:
 - reads `client.ip`, `geo` or `asn`, and the request has no client address, which tessera reports with the cause [`client_ip_missing`](./metrics.md#tessera-rule-evaluation-errors-total);
 - looks a value up in a set that is unavailable and whose [`on_unavailable`](./configuration.md#sets-name-on-unavailable) is `fail`, which tessera reports with the cause `set_unavailable`;
 - reads `geo` or `asn`, and tessera cannot read the record of the client address in the database, which tessera reports with the cause `database_error`;
-- reads a key that a map does not have, as `request.headers["authorization"]` does when the request has no `Authorization` header, `geo.location` when the record has no location, but for `contains` on an area set, or an index beyond the end of a list, as `geo.subdivisions[1]` does when the record has one subdivision;
+- reads a key that a map does not have, or an index beyond the end of a list. `request.headers["authorization"]` does when the request has no `Authorization` header, and `geo.subdivisions[1]` when the record has one subdivision. `geo.location` does when the record has no location, except as the argument of `contains` on an area set;
 - fails a conversion (`int("ten")`), overflows an integer, or divides by zero;
 - exceeds the [cost limit](#limits).
 
@@ -372,5 +383,5 @@ An error message never quotes a literal of the expression, such as a string that
 | Cost of one evaluation | 10000 units of revision 1 of the cost model of CEL |
 | Nesting of macros | A macro over a list or a map (`all`, `exists`, `exists_one`, `map`, `filter`) cannot contain another, nor iterate over the result of another: `l.map(x, f(x)).filter(y, g(y))` is an error. |
 
-- **Cost.** tessera counts the cost of an evaluation with revision 1 of the cost model of CEL, which gives each step of the evaluation a cost, larger for steps that read more data, such as a regular expression over a long header or a macro over many headers. `contains` on a set costs one unit, whatever the size of the set and of its argument. A condition made of comparisons and a few function calls stays far below the limit. An evaluation that exceeds the limit stops, and the condition is [indeterminate](#indeterminate-conditions).
+- **Cost.** tessera counts the cost of an evaluation with revision 1 of the CEL cost model. It gives each step of the evaluation a cost, larger for steps that read more data, such as a regular expression over a long header or a macro over many headers. `contains` on a set costs one unit, whatever the size of the set and of its argument. A condition made of comparisons and a few function calls stays far below the limit. An evaluation that exceeds the limit stops, and the condition is [indeterminate](#indeterminate-conditions).
 - **Regular expressions** are RE2, whose time grows linearly with the text. tessera compiles a pattern written as a literal when it reads the configuration, and an invalid one is an error.

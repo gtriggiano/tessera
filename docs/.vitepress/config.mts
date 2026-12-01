@@ -60,7 +60,7 @@ export default defineConfig({
       "meta",
       {
         property: "og:title",
-        content: "tessera — External authorization for Envoy",
+        content: "tessera — External authorization for Envoy, rule by rule",
       },
     ],
     [

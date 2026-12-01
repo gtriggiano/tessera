@@ -1,10 +1,10 @@
 import type { DefaultTheme } from 'vitepress'
 
-// Top navigation and per-section sidebars for the sections: Guide (/guide/)
-// and Reference (/reference/), and later Architecture (/architecture/).
-// List only pages that exist: each documentation change appends the pages it
-// adds (a nav entry when a section gets its first page, sidebar items as pages
-// land), so the site never links to a missing page.
+// Top navigation and per-section sidebars for the two sections: Guide
+// (/guide/) and Reference (/reference/). A guide's sidebar entry is the title
+// of its page. Every entry must be a page that exists: llms.ts builds llms.txt
+// from the sidebar and fails on an entry without a page. A page listed in two
+// groups, such as the configuration examples, appears once in llms.txt.
 
 export const nav: DefaultTheme.NavItem[] = [
   { text: 'Guide', link: '/guide/what-is-tessera', activeMatch: '^/guide/' },
@@ -17,29 +17,55 @@ export const sidebar: DefaultTheme.SidebarMulti = {
       text: 'Get started',
       items: [
         { text: 'What is tessera?', link: '/guide/what-is-tessera' },
-        { text: 'How tessera works', link: '/guide/how-tessera-works' },
+        { text: 'Quickstart', link: '/guide/quickstart' },
+        { text: 'Installation', link: '/guide/installation' },
+        { text: 'Configuration examples', link: '/reference/examples' },
       ],
     },
     {
-      text: 'Set up',
+      text: 'Understand',
+      items: [{ text: 'How tessera works', link: '/guide/how-tessera-works' }],
+    },
+    {
+      text: 'Deploy',
       items: [
-        { text: 'Client address', link: '/guide/client-address' },
-        { text: 'Enrichments', link: '/guide/enrichments' },
-        { text: 'Sets', link: '/guide/sets' },
-        { text: 'Policy rules', link: '/guide/policy-rules' },
-        { text: 'Responses and logs', link: '/guide/responses-and-logs' },
-        { text: 'Custom metrics', link: '/guide/custom-metrics' },
+        { text: 'Connect Envoy', link: '/guide/connect-envoy' },
+        { text: 'Set the client address', link: '/guide/client-address' },
+        { text: 'Deploy and shut down', link: '/guide/deployment' },
+      ],
+    },
+    {
+      text: 'Write the policy',
+      items: [
+        { text: 'Write policy rules', link: '/guide/policy-rules' },
+        { text: 'Use sets', link: '/guide/sets' },
+        { text: 'Enrich requests', link: '/guide/enrichments' },
+        { text: 'Shape responses and logs', link: '/guide/responses-and-logs' },
+      ],
+    },
+    {
+      text: 'Operate',
+      items: [
+        { text: 'Monitor with Prometheus', link: '/guide/monitoring' },
+        { text: 'Count decisions with custom metrics', link: '/guide/custom-metrics' },
+        { text: 'Troubleshooting', link: '/guide/troubleshooting' },
       ],
     },
   ],
   '/reference/': [
     {
-      text: 'Reference',
+      text: 'Configuration and CLI',
       items: [
         { text: 'Configuration', link: '/reference/configuration' },
+        { text: 'Configuration examples', link: '/reference/examples' },
         { text: 'Expression language', link: '/reference/expressions' },
         { text: 'Bot names', link: '/reference/bot-names' },
         { text: 'CLI', link: '/reference/cli' },
+      ],
+    },
+    {
+      text: 'Runtime',
+      items: [
         { text: 'gRPC API', link: '/reference/grpc-api' },
         { text: 'Admin endpoints', link: '/reference/admin-endpoints' },
         { text: 'Metrics', link: '/reference/metrics' },
@@ -50,6 +76,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
     {
       text: 'Releases',
       items: [
+        { text: 'Container image', link: '/reference/container-image' },
         { text: 'Versioning', link: '/reference/versioning' },
         { text: 'Changelog', link: '/reference/changelog' },
       ],
