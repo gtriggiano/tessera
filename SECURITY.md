@@ -4,8 +4,6 @@
 
 Only the latest release receives security fixes, as a new patch release. Published releases never change.
 
-tessera has no release yet. Until the first one, fixes land on `main`.
-
 ## Reporting a vulnerability
 
 Report a vulnerability privately, with GitHub Security Advisories. Do not open a public issue, a pull request or a discussion for it.

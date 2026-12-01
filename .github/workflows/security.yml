@@ -1,8 +1,8 @@
 name: Security
 
 # Vulnerabilities appear without any change to the code, so these scans run on
-# a schedule. Before the first release only the scan of main has something to
-# scan; the jobs for the latest release are skipped with a notice.
+# a schedule. When there is no stable release, only the scan of main has
+# something to scan; the jobs for the latest release are skipped with a notice.
 on:
   schedule:
     - cron: '41 5 * * 1'

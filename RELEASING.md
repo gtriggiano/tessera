@@ -5,7 +5,7 @@ This is the runbook for maintainers. Contributors only need the [commit message 
 ## How a release works
 
 - Every pull request is squash-merged with a Conventional Commits title, so each commit on `main` says what kind of change it is.
-- [release-please](https://github.com/googleapis/release-please) keeps a **Release PR** open, titled `chore(main): release X.Y.Z`. It holds the next version, the new section of `CHANGELOG.md` and the version references in `README.md` (none yet: the README names no version), and it updates itself on every push to `main`. When nothing visible to users has changed since the last release, there is no Release PR.
+- [release-please](https://github.com/googleapis/release-please) keeps a **Release PR** open, titled `chore(main): release X.Y.Z`. It holds the next version, the new section of `CHANGELOG.md` and the version references in `README.md`, and it updates itself on every push to `main`. When nothing visible to users has changed since the last release, there is no Release PR.
 - **Merging the Release PR is the release.** The Release workflow then:
   1. creates the tag `vX.Y.Z` and a draft GitHub Release with the changelog section;
   2. builds with [GoReleaser](https://goreleaser.com/) the archives for Linux and macOS on amd64 and arm64, the checksums, the SBOMs and the image `ghcr.io/gtriggiano/tessera:X.Y.Z` for linux/amd64 and linux/arm64, from the same binaries; in parallel it builds the documentation of this version;
@@ -16,7 +16,21 @@ This is the runbook for maintainers. Contributors only need the [commit message 
 
 Everything up to step 5 happens on a draft: a failed job can run again. After step 5 the tag and the assets never change; a defect is fixed with a new version.
 
-tessera has no release yet. The first version is `1.0.0` (`initial-version` in `release-please-config.json`; `.release-please-manifest.json` holds `0.0.0` until then), so the first Release PR is `chore(main): release 1.0.0`. After it, a breaking change bumps the major version, and everything else follows the table in CONTRIBUTING.md.
+A breaking change bumps the major version, and everything else follows the table in [CONTRIBUTING.md](CONTRIBUTING.md#commit-messages-and-pull-request-titles).
+
+## One-time repository setup
+
+A release relies on these settings. Check them when something behaves unexpectedly.
+
+- **General**: squash merge only, with the default message "Pull request title and description"; branches deleted after merge; release immutability on.
+- **Actions**: actions pinned to full commit SHAs, enforced; workflow permissions read-only; GitHub Actions may not create or approve pull requests.
+- **Security**: Dependabot alerts and security updates; private vulnerability reporting; secret scanning with push protection.
+- **The release GitHub App**, installed on this repository only, with Contents, Issues and Pull requests read and write. It creates the Release PR, the tags and the releases: events created with `GITHUB_TOKEN` would not start the CI on the Release PR.
+- **Environment `release`**, limited to the branch `main`, with the secret `RELEASE_APP_PRIVATE_KEY` (the App's private key) and the variable `RELEASE_APP_CLIENT_ID`.
+- **GitHub Pages** with GitHub Actions as source. The environment `github-pages` allows the branch `main` and the tags `v*` (the tags only for recovery runs).
+- **Ruleset `main`**: pull request required, squash only, linear history, no force push or deletion, and these required checks: `Go checks`, `Go tests (linux/arm64)`, `Go tests (macOS)`, `Go vulnerabilities`, `Release dry run`, `Envoy end-to-end`, `Build documentation`, `PR title`. `Workflow audit` is not required: a new advisory about an action can turn it red without any change in the pull request. Fix what it reports before merging anyway.
+- **Ruleset `release tags`** on `v*`: creation, update and deletion restricted, with the release App as the only bypass actor. Nobody creates a release tag by hand.
+- **Package `tessera` on ghcr.io**: public, linked to this repository.
 
 ## Release a new version
 
@@ -24,7 +38,7 @@ tessera has no release yet. The first version is `1.0.0` (`initial-version` in `
 2. When you want to release, open the Release PR and check:
    - the **version** in the title;
    - the new section of **`CHANGELOG.md`**; to fix an entry, see [Fix a version or a changelog entry](#fix-a-version-or-a-changelog-entry);
-   - the **version references** updated in `README.md`, if it names a version, and the **checks** green.
+   - the **version references** updated in `README.md`, and the **checks** green.
 3. Optionally, write an introduction at the top of the Release PR description just before merging: the release notes are taken from there. To have it in `CHANGELOG.md` too, push a commit to the Release PR branch. Do both last: release-please rewrites the Release PR on every push to `main`.
 4. **Squash and merge.** Follow the Release workflow in the Actions tab.
 5. When it ends, the release is marked Latest, the site shows the new version, and `docker pull ghcr.io/gtriggiano/tessera:latest` gets the new image.
@@ -76,7 +90,7 @@ Actions → **Release** → **Run workflow** → choose the tag `vX.Y.Z` or `vX.
 
 ## The documentation site
 
-- The site root, `https://gtriggiano.github.io/tessera/`, describes the latest release. Each released minor version has a folder, `/tessera/vX.Y/`, built from its latest patch; `/tessera/next/` holds the latest release candidate while it is newer than the latest release. A version selector lists them. Until the first release there is no site: a deploy fails without a release to build the root from.
+- The site root, `https://gtriggiano.github.io/tessera/`, describes the latest release. Each released minor version has a folder, `/tessera/vX.Y/`, built from its latest patch; `/tessera/next/` holds the latest release candidate while it is newer than the latest release. A version selector lists them.
 - Every release attaches the build of its own documentation, `tessera_X.Y.Z_docs.tar.gz`. The deploy builds the root from the latest release tag and composes the folders from those archives, so a published version never changes and old tags are never rebuilt.
 - Each version of the site names its own version in every image tag and download command. The pages write the placeholder `{{VERSION}}`, and the build replaces it. A release builds its documentation from its tag; the build fails if `DOCS_VERSION` and `.release-please-manifest.json` disagree. A release candidate is built from `main`, and the build writes the candidate's version.
 - The site is never published from `main`: pages there can describe unreleased behavior. A documentation-only fix goes online with the next release.
@@ -87,7 +101,7 @@ Actions → **Release** → **Run workflow** → choose the tag `vX.Y.Z` or `vX.
 - **Dependabot pull requests**: weekly, and monthly for the base image; versions newer than 7 days are not proposed, except for security updates. Review and merge them. `deps:` ones make the Release PR propose a patch release; `docs(deps-dev):` and `ci:` ones do not.
 - **Go version**: after each Go security release, open a `deps: bump Go to 1.27.N` pull request that updates `go.mod`. `CONTRIBUTING.md` also names the Go version, outside the version references that release-please updates.
 - **Security workflow**: if `govulncheck` reports a reachable vulnerability in the latest release, fix it (usually with a `deps:` update) and release a patch. The image scan results are in the Security tab.
-- **Pinned tools**: the versions of `govulncheck`, `actionlint`, `zizmor`, GoReleaser and `syft` are Makefile variables that Dependabot does not update; the last three are also inputs of the workflows. Bump them together, by hand.
+- **Pinned tools**: the versions of `govulncheck`, `actionlint`, `go-licenses`, `zizmor`, GoReleaser and `syft` are Makefile variables that Dependabot does not update; the last three are also inputs of the workflows. Bump them together, by hand.
 - **Scorecard**: check the score and its alerts in the Security tab.
 
 ## Verify a release
