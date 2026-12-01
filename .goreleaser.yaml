@@ -35,6 +35,8 @@ archives:
         info: *fixed_info
       - src: NOTICE
         info: *fixed_info
+      - src: THIRD_PARTY_LICENSES
+        info: *fixed_info
       - src: README.md
         info: *fixed_info
       - src: CHANGELOG.md
@@ -58,7 +60,7 @@ dockers_v2:
     platforms: [linux/amd64, linux/arm64]
     # Copied into the build context, next to the binaries: the Dockerfile puts
     # them in /usr/share/doc/tessera/.
-    extra_files: [LICENSE, NOTICE]
+    extra_files: [LICENSE, NOTICE, THIRD_PARTY_LICENSES]
     sbom: true
     labels:
       org.opencontainers.image.title: tessera

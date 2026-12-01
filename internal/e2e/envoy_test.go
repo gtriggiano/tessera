@@ -66,7 +66,7 @@ func setUp(t *testing.T) *environment {
 	// binary of the working tree for the platform of the Docker server and
 	// the files that GoReleaser adds to the build context.
 	context := t.TempDir()
-	for _, name := range []string{"LICENSE", "NOTICE"} {
+	for _, name := range []string{"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES"} {
 		data, err := os.ReadFile(filepath.Join(repoRoot, name))
 		if err != nil {
 			t.Fatal(err)
@@ -93,15 +93,15 @@ func setUp(t *testing.T) *environment {
 	return e
 }
 
-// checkImageFiles checks that image carries the LICENSE and NOTICE of the
-// repository in /usr/share/doc/tessera/.
+// checkImageFiles checks that image carries the LICENSE, NOTICE and
+// THIRD_PARTY_LICENSES of the repository in /usr/share/doc/tessera/.
 func checkImageFiles(t *testing.T, image, suffix string) {
 	t.Helper()
 	container := "tessera-files-" + suffix
 	docker(t, "create", "--name", container, image)
 	defer func() { _, _ = dockerOutput("rm", "--force", container) }()
 	dir := t.TempDir()
-	for _, name := range []string{"LICENSE", "NOTICE"} {
+	for _, name := range []string{"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES"} {
 		copied := filepath.Join(dir, name)
 		docker(t, "cp", container+":/usr/share/doc/tessera/"+name, copied)
 		got, err := os.ReadFile(copied)
