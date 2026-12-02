@@ -35,7 +35,7 @@ SNAPSHOT_FLAGS ?=
 FUZZ_TIME ?= 10s
 BENCH_TIME ?= 2s
 
-.PHONY: help build fmt fmt-check vet test test-e2e test-k8s fuzz bench mod-check check ci vuln workflows-check workflows-audit licenses licenses-check release-check release-snapshot docs-install docs-audit docs-dev docs-build docs-check docs-preview
+.PHONY: help build fmt fmt-check vet test test-e2e test-k8s fuzz bench bench-load mod-check check ci vuln workflows-check workflows-audit licenses licenses-check release-check release-snapshot docs-install docs-audit docs-dev docs-build docs-check docs-preview
 
 help:
 	@echo "make check           Check Go formatting, modules, vet, tests and build"
@@ -46,6 +46,7 @@ help:
 	@echo "make test-k8s        Apply the Kubernetes examples to a kind cluster and send requests through Envoy (needs Docker)"
 	@echo "make fuzz            Run each fuzz target for $(FUZZ_TIME)"
 	@echo "make bench           Run the benchmarks of a decision, of the sets, of the areas, of the databases, of the user-agent analysis and of the custom metrics for $(BENCH_TIME) each"
+	@echo "make bench-load      Measure tessera under load through Envoy in Docker: latency, CPU and memory (needs Docker)"
 	@echo "make vuln            Scan Go code using pinned govulncheck"
 	@echo "make workflows-check Validate GitHub Actions workflows"
 	@echo "make workflows-audit Audit workflows and Dependabot configuration using pinned zizmor (needs uv)"
@@ -71,11 +72,13 @@ fmt-check:
 	@git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "make fmt-check: not inside a Git work tree; run gofmt -l on the Go files instead" >&2; exit 1; }
 	@files=$$(git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 "$(GOFMT)" -l) || exit $$?; if [ -n "$$files" ]; then echo "Go files need formatting:"; echo "$$files"; exit 1; fi
 
-# The end-to-end test builds only with the e2e tag, and the test of the
-# Kubernetes examples with the k8s tag: vet compiles them too.
+# The end-to-end test builds only with the e2e tag, its load measurement
+# with the e2e and load tags, and the test of the Kubernetes examples with
+# the k8s tag: vet compiles them too.
 vet:
 	$(GO) vet ./...
 	$(GO) vet -tags e2e ./internal/e2e
+	$(GO) vet -tags e2e,load ./internal/e2e
 	$(GO) vet -tags k8s ./internal/k8s
 
 test:
@@ -126,6 +129,19 @@ fuzz:
 # their times do not mix.
 bench:
 	$(GO) test -p 1 ./internal/engine ./internal/sets ./internal/area ./internal/enrichment ./internal/useragent ./internal/source ./internal/custommetrics -run='^$$' -bench=. -benchmem -benchtime=$(BENCH_TIME) -count=1
+
+# Runs tessera in Docker with Envoy and a test upstream, as make test-e2e
+# does, with the representative configuration of
+# internal/e2e/testdata/load.yaml, and sends requests through Envoy from a
+# load generator in a container (internal/e2e/loadgen): at several rates,
+# then during a refresh of a set and of both databases, then the same with
+# GOMEMLIMIT, three runs each. It reports the time of a decision, of the call
+# to tessera as Envoy measures it and of a request, the CPU of tessera, and
+# its memory at rest, under load and at the peak of the refresh. The LOAD_*
+# environment variables of TestLoad change the rates, the durations, the
+# runs and GOMEMLIMIT.
+bench-load:
+	$(GO) test -tags e2e,load -count=1 -v -timeout 90m -run '^TestLoad$$' ./internal/e2e
 
 mod-check:
 	$(GO) mod tidy -diff

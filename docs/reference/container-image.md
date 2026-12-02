@@ -42,7 +42,7 @@ Tags have no `v` prefix. Only releases and release candidates publish an image. 
 
 - **Configuration.** tessera reads `/etc/tessera/config.yaml`, through `TESSERA_CONFIG`. Mount your file there, or give `--config` after the command ([Configuration file](./cli.md#configuration-file)).
 - **Listeners.** The defaults of [`server.listen`](./configuration.md#server-listen) and [`admin.listen`](./configuration.md#admin-listen), `:9001` and `:9090`, listen on every interface of the container. Neither listener has authentication: let only Envoy reach port `9001`, and only your health checks and Prometheus reach port `9090`.
-- **Files.** The user `65532` must be able to read the configuration file, the [set files](./configuration.md#sets-name-file) and the [databases](./configuration.md#enrichment-geo-database) that you mount.
+- **Files.** The user `65532` must be able to read the configuration file, the [set files](./configuration.md#sets-name-file) and the [databases](./configuration.md#database-files) that you mount.
 - **File system.** tessera writes nothing to disk: run the container with a read-only root file system.
 - **Arguments.** Arguments after the image name replace the default command, for example `version`, `config validate` or `eval` ([CLI reference](./cli.md)).
 - **No shell.** Probes and hooks cannot run shell commands. Check the health of tessera with the [admin endpoints](./admin-endpoints.md) or the [gRPC health service](./grpc-api.md#health-service).

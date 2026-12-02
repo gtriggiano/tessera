@@ -262,7 +262,7 @@ ts=2026-11-22T10:20:00.125Z level=warn msg=database_load_failed database=geo err
 | Field | Value |
 | --- | --- |
 | `database` | `geo` or `asn`. |
-| `error` | The problem, one of those that [`enrichment.geo.database`](./configuration.md#enrichment-geo-database) lists. It never repeats the content of the file or its path. |
+| `error` | The problem, one of those that [Database files](./configuration.md#database-files) lists or names. It never repeats the content of the file or its path. |
 
 ### `certificate_loaded`
 

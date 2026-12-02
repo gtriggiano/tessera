@@ -1,0 +1,37 @@
+# The small configuration of the load measurement, TestLoad, which checks the
+# memory limits of the rule of the guide with little data: the ASN database,
+# as large as GeoLite2 ASN, and a cidr set of 1,000 networks, from the files
+# of load.yaml, each checked every second. Envoy, the only proxy in front of
+# tessera, appends the address of its peer to X-Forwarded-For; the load
+# generator writes the client address before it.
+server:
+  drain_delay: 1s
+log:
+  format: json
+client_ip:
+  from: x_forwarded_for
+  trusted_hops: 1
+enrichment:
+  asn:
+    database: data/GeoLite2-ASN.mmdb
+    refresh: 1s
+sets:
+  partners:
+    type: cidr
+    file: data/small.txt
+    refresh: 1s
+policy:
+  default_action: deny
+  rules:
+    - name: partners
+      action: allow
+      when: sets.partners.contains(client.ip)
+    - name: hosting
+      action: deny
+      when: asn.number in [64508, 64509]
+    - name: public-site
+      action: allow
+      when: request.host == "www.example.com" && request.method in ["GET", "HEAD", "POST"]
+upstream:
+  headers:
+    x-client-asn: 'asn.found ? string(asn.number) : ""'

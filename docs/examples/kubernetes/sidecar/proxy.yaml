@@ -101,6 +101,12 @@ spec:
             httpGet:
               path: /readyz
               port: admin
+          # The Go runtime of tessera collects its garbage before its memory
+          # nears the limit of 512Mi: see Size the memory in the Kubernetes
+          # guide of the documentation.
+          env:
+            - name: GOMEMLIMIT
+              value: 400MiB
           resources:
             requests:
               cpu: 100m

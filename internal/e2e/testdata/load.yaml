@@ -1,0 +1,113 @@
+# The representative configuration of the load measurement, TestLoad: twelve
+# rules of the kinds that a policy has, on the host, the path, the method,
+# networks written in the expression, a cidr set of 100,000 networks from a
+# file, the country and the autonomous system, from databases as large as
+# GeoLite2 City and ASN, the user-agent header and an area set of 10,000
+# geofences; upstream headers, decision fields, a decision event for each
+# denial, and three custom metrics. The files are in a directory mounted as a
+# volume at /etc/tessera/data, which the test fills, and in which it renames
+# new versions of the set and of both databases during a measurement: each
+# is checked every second, so that tessera reads them at once; the areas are
+# checked every 10 seconds, the default. Envoy, the
+# only proxy in front of tessera, appends the address of its peer to
+# X-Forwarded-For; the load generator writes the client address before it.
+server:
+  drain_delay: 1s
+log:
+  format: json
+  decisions: deny
+  decision_fields:
+    country: geo.country.code
+    asn: string(asn.number)
+    browser: ua.browser.name
+    bot: ua.bot.name
+client_ip:
+  from: x_forwarded_for
+  trusted_hops: 1
+enrichment:
+  geo:
+    database: data/GeoLite2-City.mmdb
+    refresh: 1s
+  asn:
+    database: data/GeoLite2-ASN.mmdb
+    refresh: 1s
+  user_agent: {}
+sets:
+  blocked:
+    type: cidr
+    file: data/blocked.txt
+    refresh: 1s
+  closed:
+    type: area
+    file: data/closed.geojson
+policy:
+  default_action: deny
+  rules:
+    - name: blocked-networks
+      action: deny
+      when: sets.blocked.contains(client.ip)
+    - name: embargoed-countries
+      action: deny
+      when: geo.country.code in ["CU", "IR", "KP", "SY"]
+      response:
+        status: 451
+    - name: hosting
+      action: deny
+      when: asn.number in [64508, 64509]
+    - name: methods
+      action: deny
+      when: '!(request.method in ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"])'
+      response:
+        status: 405
+    - name: scanners
+      action: deny
+      when: '"user-agent" in request.headers && request.headers["user-agent"].matches("(?i)(sqlmap|nikto|masscan)")'
+    - name: scripts
+      action: deny
+      when: ua.is_bot && !(ua.bot.name in ["Googlebot", "Bing Bot"])
+    - name: admin
+      action: deny
+      when: request.path.startsWith("/admin") && !client.ip.inCidr("203.0.113.0/24") && !client.ip.inCidr("2001:db8:cafe::/48")
+      response:
+        status: 404
+    - name: closed-stores
+      action: deny
+      when: sets.closed.contains(geo.location) && request.method == "DELETE"
+    - name: status
+      action: allow
+      when: request.host == "status.example.com" && request.path == "/healthz"
+    - name: static
+      action: allow
+      when: request.method in ["GET", "HEAD"] && request.path.startsWith("/static/")
+    - name: api
+      action: allow
+      when: request.host == "api.example.com" && request.path.startsWith("/v1/") && request.method in ["GET", "POST"]
+    - name: public-site
+      action: allow
+      when: request.host == "www.example.com" && request.method in ["GET", "HEAD", "POST"]
+upstream:
+  headers:
+    x-client-country: geo.country.code
+    x-client-asn: 'asn.found ? string(asn.number) : ""'
+    x-client-device: ua.device
+metrics:
+  custom:
+    countries:
+      description: Decisions by country and action.
+      labels:
+        country: geo.country.code
+        action: decision.action
+      max_series: 1000
+    rules:
+      description: Decisions by host and rule.
+      labels:
+        host: 'request.host in ["www.example.com", "api.example.com", "status.example.com"] ? request.host : "other"'
+        rule: decision.rule
+      max_series: 200
+    bots:
+      description: Requests of bots by name and action.
+      when: ua.is_bot
+      labels:
+        bot: ua.bot.name
+        action: decision.action
+      max_series: 500

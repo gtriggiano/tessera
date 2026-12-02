@@ -75,11 +75,12 @@ func largeCity(r *rand.Rand, i int) map[string]any {
 	}
 }
 
-// largeShape is what a large database holds: its type; its records, drawn
-// by record; the number of networks of each family, and the length of each,
-// drawn by ipv4Bits and ipv6Bits; the percentage of networks followed by
-// addresses that the database does not have; and the networks of the
-// examples. One network in sampleEvery is in the sample.
+// largeShape is what a large database holds: its type and its build time,
+// epoch; its records, drawn by record; the number of networks of each
+// family, and the length of each, drawn by ipv4Bits and ipv6Bits; the
+// percentage of networks followed by addresses that the database does not
+// have; and the networks of the examples. One network in sampleEvery is in
+// the sample.
 type largeShape struct {
 	ipv4, ipv6         int
 	ipv4Bits, ipv6Bits func(r *rand.Rand) int
@@ -88,6 +89,7 @@ type largeShape struct {
 	records            int
 	record             func(r *rand.Rand, i int) map[string]any
 	dbType             string
+	epoch              uint64
 	examples           func(w *Writer) error
 }
 
@@ -111,10 +113,17 @@ func drawBits(first int, weights ...int) func(r *rand.Rand) int {
 }
 
 // LargeCityDatabase returns the content of a database with the schema of
-// GeoIP2 City as large as GeoLite2 City, and a sample of its generated
-// networks, of both families, in the order of the addresses.
-func LargeCityDatabase() ([]byte, []netip.Prefix, error) {
+// GeoIP2 City as large as GeoLite2 City, built at BuildEpoch, and a sample
+// of its generated networks, of both families, in the order of the
+// addresses.
+func LargeCityDatabase() ([]byte, []netip.Prefix, error) { return LargeCityDatabaseAt(BuildEpoch) }
+
+// LargeCityDatabaseAt returns the database of LargeCityDatabase built at
+// epoch, in seconds since 1970: the same networks and records in another
+// version of the file, as a new release of a database.
+func LargeCityDatabaseAt(epoch uint64) ([]byte, []netip.Prefix, error) {
 	return large(largeShape{
+		epoch:  epoch,
 		dbType: "GeoIP2-City",
 		// 1.75 million IPv4 networks from /24 to /32, and 450,000 IPv6
 		// networks from /48 to /64, with 80,000 records: a tree of 4.5
@@ -139,11 +148,16 @@ func LargeCityDatabase() ([]byte, []netip.Prefix, error) {
 }
 
 // LargeASNDatabase returns the content of a database with the schema of
-// GeoLite2 ASN as large as GeoLite2 ASN, and a sample of its generated
-// networks, of both families, in the order of the addresses. The generated
-// networks have the AS numbers 64496 to 64509.
-func LargeASNDatabase() ([]byte, []netip.Prefix, error) {
+// GeoLite2 ASN as large as GeoLite2 ASN, built at BuildEpoch, and a sample
+// of its generated networks, of both families, in the order of the
+// addresses. The generated networks have the AS numbers 64496 to 64509.
+func LargeASNDatabase() ([]byte, []netip.Prefix, error) { return LargeASNDatabaseAt(BuildEpoch) }
+
+// LargeASNDatabaseAt returns the database of LargeASNDatabase built at
+// epoch, in seconds since 1970, as LargeCityDatabaseAt does.
+func LargeASNDatabaseAt(epoch uint64) ([]byte, []netip.Prefix, error) {
 	return large(largeShape{
+		epoch:  epoch,
 		dbType: "GeoLite2-ASN",
 		// 630,000 IPv4 networks from /23 to /29, and 135,000 IPv6 networks
 		// from /48 to /64, with 60,000 records: a tree of 1.6 million
@@ -172,7 +186,7 @@ func LargeASNDatabase() ([]byte, []netip.Prefix, error) {
 // large writes the database of shape s.
 func large(s largeShape) ([]byte, []netip.Prefix, error) {
 	r := rand.New(rand.NewPCG(2026, 11))
-	w := New(s.dbType, BuildEpoch)
+	w := New(s.dbType, s.epoch)
 	w.Languages = largeLanguages
 	refs := make([]Ref, s.records)
 	for i := range refs {

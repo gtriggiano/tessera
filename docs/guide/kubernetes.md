@@ -62,7 +62,7 @@ The directory `central/` holds three files. `config.yaml` is the tessera configu
 - **Replicas.** The Deployment runs two replicas, on different nodes when the cluster has room. A rolling update starts a new pod before it stops an old one, and the PodDisruptionBudget keeps one replica running while a node drains.
 - **Probes.** The liveness probe reads `/livez` and the readiness probe `/readyz`, on the admin port ([Probes](./deployment.md#probes)). tessera reads its databases before it opens its listeners, so it needs no startup probe.
 - **Shutdown.** `terminationGracePeriodSeconds` is longer than [`server.drain_delay`](../reference/configuration.md#server-drain-delay) and [`server.shutdown_timeout`](../reference/configuration.md#server-shutdown-timeout) together. A pod that stops leaves the Service at once, and finishes the calls in progress ([Shut down without cutting requests](./deployment.md#shut-down-without-cutting-requests)).
-- **Resources.** Each container has requests and a memory limit. tessera has no CPU limit: a CPU limit throttles the process, and delays its decisions. Its memory limit must hold two copies of each database while tessera reads a new release ([What an instance needs](./deployment.md#what-an-instance-needs)).
+- **Resources.** Each container has requests and a memory limit. tessera has no CPU limit: a CPU limit throttles the process, and delays its decisions. Its memory limit must hold the peaks of memory at startup and while tessera reads a new release of the databases. `GOMEMLIMIT` keeps them below the limit ([Size the memory](#size-the-memory)).
 - **Security context.** Every container runs as the user `65532` of the image, with a read-only root file system, no capabilities and the `RuntimeDefault` seccomp profile. The pods get no service account token: tessera never calls the Kubernetes API.
 - **Databases.** The init container `geoipupdate-first` downloads the databases before tessera starts, since tessera does not start without them. Its image writes its log under `/tmp`, which the volume `geoipupdate-tmp` keeps writable. The container `geoipupdate` then downloads each new release, once a day. tessera checks the files every [`enrichment.geo.refresh`](../reference/configuration.md#enrichment-geo-refresh) and [`enrichment.asn.refresh`](../reference/configuration.md#enrichment-asn-refresh), and uses a new release without a restart.
 - **A failed download.** When MaxMind cannot be reached, or refuses your license key, the container `geoipupdate` writes `geoipupdate failed: the databases in use stay`, and tries again the next day. The pod stays ready, and tessera keeps the databases it has. The alert `TesseraDatabaseOld` reports databases that stopped changing ([Alerts](./monitoring.md#alerts)).
@@ -91,8 +91,8 @@ Waiting for deployment "tessera" rollout to finish: 0 of 2 updated replicas are 
 Waiting for deployment "tessera" rollout to finish: 1 of 2 updated replicas are available...
 deployment "tessera" successfully rolled out
 NAME                       READY   STATUS    RESTARTS   AGE
-tessera-5c8b7446d6-84x5v   2/2     Running   0          12s
-tessera-5c8b7446d6-rq96g   2/2     Running   0          12s
+tessera-65bf455464-jc82z   2/2     Running   0          9s
+tessera-65bf455464-wlqv2   2/2     Running   0          9s
 ```
 
 Each pod runs two containers: tessera and `geoipupdate`. When `geoipupdate-first` cannot download the databases, the pods stay in `Init:Error` or `Init:CrashLoopBackOff`. Its log gives the cause:
@@ -102,7 +102,7 @@ kubectl logs --namespace tessera deployment/tessera --container geoipupdate-firs
 ```
 
 ```text
-Found 2 pods, using pod/tessera-6c895758-dds2w
+Found 2 pods, using pod/tessera-6c8cb88b56-584sd
 # STATE: Running geoipupdate
 Error retrieving updates: downloading editions: unexpected HTTP status code: received HTTP status code: 401: {"code":"AUTHORIZATION_INVALID","error":"Your account ID or license key could not be authenticated."}
 ```
@@ -194,11 +194,102 @@ Waiting for deployment "envoy" rollout to finish: 0 of 2 updated replicas are av
 Waiting for deployment "envoy" rollout to finish: 1 of 2 updated replicas are available...
 deployment "envoy" successfully rolled out
 NAME                     READY   STATUS    RESTARTS   AGE
-envoy-784d9ffc66-bp26h   3/3     Running   0          3s
-envoy-784d9ffc66-k7dc7   3/3     Running   0          3s
+envoy-84b87dd8bd-5w8bv   3/3     Running   0          3s
+envoy-84b87dd8bd-s7d9j   3/3     Running   0          3s
 ```
 
 Each pod runs three containers: tessera, Envoy and `geoipupdate`. Expose the Service `envoy` as your cluster exposes an entry point, such as a Service of type `LoadBalancer` or an ingress. Then choose the source of the client address that matches the path of the requests ([Set the client address](./client-address.md)).
+
+## Size the memory
+
+tessera keeps its data in memory: the databases, the sets, the user-agent cache and the series of the custom metrics. Compute the memory limit of the tessera container from that data, in either topology. On this page, file sizes are in MB and memory in MiB.
+
+First, add up the data:
+
+| Data | Memory |
+| --- | --- |
+| Each database | About the size of its file ([Database files](../reference/configuration.md#database-files)). |
+| Each set | Its entries, at the memory of an entry of its type ([`sets.<name>.max_entries`](../reference/configuration.md#sets-name-max-entries)). |
+| The user-agent cache | Its entries, at the memory of an entry ([`enrichment.user_agent.cache_entries`](../reference/configuration.md#enrichment-user-agent-cache-entries)). |
+| Each custom metric | Its series, at the memory of a series ([`metrics.custom.<name>.max_series`](../reference/configuration.md#metrics-custom-name-max-series)). |
+| tessera itself | About 30 MiB, and at most 12 MiB more in the queues of the [decision events](../reference/logs.md#the-queue-of-decision-events) and the [custom metrics](../reference/metrics.md#when-tessera-counts). |
+
+Then add a second copy of every database and of every set that tessera reads from a file. The sum is the data at the peak. tessera holds two copies of a file at two moments:
+
+- While it reads a new version of a database or a set file, it holds the copy in use and the new one. `geoipupdate` writes both databases at the same time.
+- At startup, it reads a file again at its first check when the file changed less than 2 seconds before tessera read it ([`sets.<name>.refresh`](../reference/configuration.md#sets-name-refresh)). The init container `geoipupdate-first` writes the databases right before tessera starts.
+
+tessera is a Go program. By default, its garbage collector lets the heap grow to about twice the memory in use before it frees the memory that tessera no longer uses. So the resident memory of tessera can reach about twice the data at the peak. [`GOMEMLIMIT`](https://go.dev/doc/gc-guide#Memory_limit) makes the collector free memory earlier, as the memory of the Go runtime nears it. The container image does not set it.
+
+Choose the memory limit in one of two ways:
+
+- **With `GOMEMLIMIT`.** Set `GOMEMLIMIT` to 1.3 times the data at the peak, or more. Set the memory limit to `GOMEMLIMIT` plus 96 MiB, or to 1.25 times `GOMEMLIMIT` if that is larger. The memory of tessera then stays near `GOMEMLIMIT`, and the collector runs more often. With `GOMEMLIMIT` below the data at the peak, the collector runs continuously during a refresh.
+- **Without `GOMEMLIMIT`.** Set the memory limit to 2.5 times the data at the peak, or more.
+
+Kubernetes reports the memory of a container as its working set, `container_memory_working_set_bytes` of the kubelet and cAdvisor. The working set can exceed the resident memory of tessera ([Check transparent huge pages on the nodes](#check-transparent-huge-pages-on-the-nodes)).
+
+For example, take this data:
+
+- two databases of 64 MB and 11 MB: 72 MiB;
+- a `cidr` set of 100,000 networks: up to 7 MiB;
+- an area set of 10,000 geofences of about 50 vertices: 8 MiB;
+- the default user-agent cache of 10,000 entries: 4 MiB;
+- three custom metrics of 1,700 series at most: up to 2 MiB;
+- tessera itself, with its queues: 42 MiB.
+
+The data is about 135 MiB. A second copy of the databases, the set and the geofences adds 87 MiB, so the data at the peak is about 221 MiB. With `GOMEMLIMIT`, set it to `288MiB`, and the memory limit to 384 MiB. Without, set the memory limit to 554 MiB. In tests under load with this data, tessera ran under both limits through a startup and a refresh of the set and both databases, all with files just written. Its resident memory peaked at about 310 MiB with `GOMEMLIMIT` at `288MiB`, and at about 410 MiB without.
+
+The manifests on this page give tessera a memory limit of 512 MiB, and set `GOMEMLIMIT` to `400MiB` in its container. By the rule, they hold data at the peak of about 300 MiB. Two databases of 64 MB and 11 MB, the small sets of the manifests and tessera itself make about 185 MiB. When your data grows past 300 MiB, raise the memory limit and `GOMEMLIMIT` together.
+
+`process_resident_memory_bytes` reports the resident memory of tessera, and `go_memstats_heap_inuse_bytes` its heap ([Go and process metrics](../reference/metrics.md#go-and-process-metrics)). Compare the peaks of the resident memory with the memory limit: soon after startup, and after a new release of the databases.
+
+## Check transparent huge pages on the nodes
+
+Check whether your nodes give transparent huge pages to every process: memory pages of 2 MiB, on most nodes, that the kernel gives in place of small ones. With that setting, `always`, the working set of tessera can climb to its memory limit.
+
+On such a node, the parts of huge pages that the Go runtime returns stay charged to the container until the kernel needs memory. With `GOMEMLIMIT`, when the memory in use is near it, the runtime returns memory often: the working set can then climb to the memory limit, whatever the limit is. The resident memory stays where [Size the memory](#size-the-memory) puts it. Without `GOMEMLIMIT`, the working set exceeds the resident memory too, by less, and the limit of 2.5 times the data at the peak leaves room for it. At the limit, the kernel takes those parts back, and kills no process. Dashboards and alerts on the working set show the container at its limit. On a node with `madvise` or `never`, the Go runtime of tessera asks for no huge pages for its heap, and none of this happens.
+
+`kubectl debug` starts a pod on a node, with the file system of the node at `/host`. Read the setting of a node of `kubectl get nodes`, here `tessera-guide-control-plane`:
+
+```sh
+kubectl debug node/tessera-guide-control-plane --image=curlimages/curl:8.17.0 -- cat /host/sys/kernel/mm/transparent_hugepage/enabled
+```
+
+```text
+Creating debugging pod node-debugger-tessera-guide-control-plane-sv7z7 with container debugger on node tessera-guide-control-plane.
+```
+
+The pod writes the setting to its log. The value in brackets is the one in use, here `always`:
+
+```sh
+kubectl logs node-debugger-tessera-guide-control-plane-sv7z7
+```
+
+```text
+[always] madvise never
+```
+
+The pod stays after it ends. Delete it:
+
+```sh
+kubectl delete pod node-debugger-tessera-guide-control-plane-sv7z7
+```
+
+```text
+pod "node-debugger-tessera-guide-control-plane-sv7z7" deleted from default namespace
+```
+
+When the value is `always`, add `GODEBUG=disablethp=1` next to `GOMEMLIMIT` in the tessera container of `tessera.yaml` or `proxy.yaml`, which set `GOMEMLIMIT` but not `GODEBUG`:
+
+```yaml [tessera.yaml]
+env:
+  - name: GOMEMLIMIT
+    value: 400MiB
+  - name: GODEBUG
+    value: disablethp=1
+```
+
+`disablethp` is a setting of the Go runtime, which Go may remove in a future release ([Linux transparent huge pages](https://go.dev/doc/gc-guide#Linux_transparent_huge_pages)). When you manage the nodes, set the kernel to `madvise` instead.
 
 ## Restrict the network
 
@@ -219,7 +310,7 @@ kubectl run check --namespace default --rm --stdin --quiet --restart Never --ima
 ```
 
 ```text
-curl: (28) Connection timed out after 3003 milliseconds
+curl: (28) Connection timed out after 3002 milliseconds
 pod default/check terminated (Error)
 ```
 
@@ -276,7 +367,7 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/admin/users
 
 ```text
 HTTP/1.1 404 Not Found
-date: Tue, 01 Dec 2026 17:08:44 GMT
+date: Wed, 02 Dec 2026 12:40:08 GMT
 server: envoy
 content-length: 0
 ```
@@ -288,8 +379,8 @@ kubectl logs --namespace edge deployment/envoy --container tessera --tail 1
 ```
 
 ```text
-Found 2 pods, using pod/envoy-784d9ffc66-bp26h
-ts=2026-12-01T17:08:45.105Z level=warn msg=decision request_id=f9e64bbe-a9bf-4422-8765-77e54fec9e5e host=www.example.com method=GET path=/admin/users client_ip=127.0.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.037
+Found 2 pods, using pod/envoy-84b87dd8bd-5w8bv
+ts=2026-12-02T12:40:08.949Z level=warn msg=decision request_id=5348f50c-3a18-45f9-97d6-03e3b243d0b1 host=www.example.com method=GET path=/admin/users client_ip=127.0.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.057
 ```
 
 Through `kubectl port-forward`, the request reaches Envoy from the loopback interface of the pod, so the client address is `127.0.0.1`. For the central service, send the same requests through your Envoy, and read the log of `deployment/tessera` in the namespace `tessera`.

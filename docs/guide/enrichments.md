@@ -229,7 +229,7 @@ policy:
       when: geo.found && geo.continent.code != "EU"
 ```
 
-- tessera reads each database whole into memory. [`enrichment.geo.database`](../reference/configuration.md#enrichment-geo-database) lists the formats that it reads and the memory that a database takes.
+- tessera reads each database whole into memory. [Database files](../reference/configuration.md#database-files) lists the formats that it reads and the memory that a database takes.
 - `geo` and `asn` look up the client address, `client.ip`. Behind a load balancer or a CDN, declare where tessera reads it ([Set the client address](./client-address.md)).
 - A database that no rule, upstream header, decision field or custom metric reads is loaded all the same, and [`tessera config validate`](../reference/cli.md#tessera-config-validate) warns about it.
 

@@ -503,14 +503,6 @@ Each block is absent by default. Without it, its attribute does not exist, and a
 tessera: policy.rules[2].when (line 16, column 13): geo is not available: the configuration has no enrichment.geo
 ```
 
-tessera reads each database whole into memory when `tessera serve` starts, before it opens a socket, and so do `tessera config validate` and `tessera eval`. A file that does not exist or cannot be read, a file larger than 512 MiB and a file that is not a valid database are configuration errors, which name the key and its position, never the path of the file:
-
-```text
-tessera: enrichment.geo.database (line 3, column 15): the file is not a valid MMDB database
-```
-
-These checks are light: tessera checks the metadata of the database and decodes the records of its first networks, not every record. At least one of these records must have a key of the schema of the database, such as `country` or `location` for `geo` and `autonomous_system_number` for `asn`: a database of the other kind, such as an ASN file configured as `enrichment.geo`, is rejected, instead of answering that it has no address. A record that tessera cannot decode when a condition reads it makes the condition indeterminate, with the cause `database_error` (see [Indeterminate conditions](./expressions.md#indeterminate-conditions)). tessera decodes at most 16 subdivisions of a record: a record with more is such a record. Among the records that tessera checks when it reads the database, such a record makes the whole database invalid.
-
 A database that no rule, [upstream header](#upstream-headers), [decision field](#log-decision-fields) or [custom metric](#metrics-custom) reads is read and checked all the same, and `tessera config validate` warns about it (see [`tessera config validate`](./cli.md#tessera-config-validate)); it warns about `enrichment.user_agent` too when nothing reads `ua`. While it runs, `tessera serve` checks each database file every [`enrichment.geo.refresh`](#enrichment-geo-refresh) or [`enrichment.asn.refresh`](#enrichment-asn-refresh), and replaces the copy in use when the file has new valid content.
 
 | Key | Type | Default | Allowed |
@@ -523,6 +515,31 @@ A database that no rule, [upstream header](#upstream-headers), [decision field](
 | [`enrichment.asn.refresh`](#enrichment-asn-refresh) | duration | `1m` | positive; at least `1s` |
 | [`enrichment.user_agent`](#enrichment-user-agent) | mapping | none |  |
 | [`enrichment.user_agent.cache_entries`](#enrichment-user-agent-cache-entries) | integer | `10000` | `0` to `1000000`; `0` disables the cache |
+
+### Database files
+
+The files of [`enrichment.geo.database`](#enrichment-geo-database) and [`enrichment.asn.database`](#enrichment-asn-database) follow the same rules. A path is relative to the directory of the configuration file when it is not absolute. The file is a regular file, or a symbolic link to one, of at most 512 MiB. Its format is MaxMind DB: binary format 2, a tree of IPv4 or of IPv6 addresses, and records of 24, 28 or 32 bits.
+
+tessera reads each database whole into memory when `tessera serve` starts, before it opens a socket, and so do `tessera config validate` and `tessera eval`. A database takes about the memory of its file. While tessera reads a new version of the file, the copy in use and the new one are both in memory.
+
+A file that tessera cannot use is a configuration error at startup. The error names the key and its position, never the path of the file:
+
+```text
+tessera: enrichment.geo.database (line 3, column 15): the file is not a valid MMDB database
+```
+
+After startup, [`database_load_failed`](./logs.md#database-load-failed) reports such a file. These are the problems of a file:
+
+| Problem | The file |
+| --- | --- |
+| `the file does not exist`, `not a regular file`, `the file cannot be opened: permission denied`, `the file cannot be opened`, `the file cannot be read` | Cannot be read. |
+| `the file is larger than 512 MiB` | Is larger than the ceiling. |
+| `the file is not a valid MMDB database` | Is not a database, or has a search tree or a record that tessera cannot read. |
+| `the MMDB database has an unsupported format: tessera reads binary format 2, IP version 4 or 6, and records of 24, 28 or 32 bits` | Is a database of another format. |
+
+A file whose records do not have the schema of its key gives the problem that [`enrichment.geo.database`](#enrichment-geo-database) or [`enrichment.asn.database`](#enrichment-asn-database) names.
+
+These checks are light. tessera checks the metadata of the database and decodes the records of its first networks, not every record. At least one of these records must have a key of the schema of the database. So a database of the other kind, such as an ASN file configured as `enrichment.geo`, is rejected, instead of answering that it has no address. A record that tessera cannot decode when a condition reads it makes the condition indeterminate, with the cause `database_error` (see [Indeterminate conditions](./expressions.md#indeterminate-conditions)).
 
 ### `enrichment.geo`
 
@@ -537,17 +554,9 @@ The database that [`geo`](./expressions.md#geo) reads: a database with the schem
 **Default:** required\
 **Allowed:** nonempty; a path
 
-The path of the file of the database, relative to the directory of the configuration file when it is not absolute. The file is a regular file, or a symbolic link to one, of at most 512 MiB, in the MaxMind DB format: binary format 2, a tree of IPv4 addresses or of IPv6 addresses, and records of 24, 28 or 32 bits. tessera reads it whole into memory, so a database takes about the memory of its file. While tessera reads a new version of the file, the copy in use and the new one are both in memory.
+The path of the database file of `geo`, with the rules of [Database files](#database-files). A record whose fields have other types than in the schema of GeoIP2 City or Country gives the problem `a record of the database does not have the schema of a GeoIP2 City or Country database`. So do records that tessera checks without any key of this schema, as in a database of the other kind. The keys of this schema are `continent`, `country`, `registered_country`, `represented_country`, `city`, `location`, `subdivisions` and `postal`.
 
-A file that tessera cannot use gives one of these problems, at startup in the configuration error and later in [`database_load_failed`](./logs.md#database-load-failed):
-
-| Problem | The file |
-| --- | --- |
-| `the file does not exist`, `not a regular file`, `the file cannot be opened: permission denied`, `the file cannot be opened`, `the file cannot be read` | Cannot be read. |
-| `the file is larger than 512 MiB` | Is larger than the ceiling. |
-| `the file is not a valid MMDB database` | Is not a database, or has a search tree or a record that tessera cannot read. |
-| `the MMDB database has an unsupported format: tessera reads binary format 2, IP version 4 or 6, and records of 24, 28 or 32 bits` | Is a database of another format. |
-| `a record of the database does not have the schema of a GeoIP2 City or Country database` | Has a record whose fields have other types than in this schema, or none of the records that tessera checks has a key of this schema (`continent`, `country`, `registered_country`, `represented_country`, `city`, `location`, `subdivisions` or `postal`), as in a database of the other kind. |
+tessera decodes at most 16 subdivisions of a record. A record with more cannot be decoded, so a condition that reads it is indeterminate ([Database files](#database-files)). Among the records that tessera checks when it reads the database, such a record makes the whole database invalid.
 
 ### `enrichment.geo.refresh`
 
@@ -577,7 +586,7 @@ The database that [`asn`](./expressions.md#asn) reads: a database with the schem
 **Default:** required\
 **Allowed:** nonempty; a path
 
-The path of the file of the database, with the rules of [`enrichment.geo.database`](#enrichment-geo-database). A record whose fields have other types than in the schema of GeoLite2 ASN, or records that tessera checks without any key of this schema (`autonomous_system_number` or `autonomous_system_organization`), as in a database of the other kind, give the problem `a record of the database does not have the schema of a GeoLite2 ASN database`.
+The path of the database file of `asn`, with the rules of [Database files](#database-files). A record whose fields have other types than in the schema of GeoLite2 ASN gives the problem `a record of the database does not have the schema of a GeoLite2 ASN database`. So do records that tessera checks without any key of this schema, as in a database of the other kind. The keys of this schema are `autonomous_system_number` and `autonomous_system_organization`.
 
 ### `enrichment.asn.refresh`
 
@@ -614,6 +623,8 @@ tessera analyzes the first 512 bytes of the value of the `user-agent` header onl
 **Allowed:** `0` to `1000000`; `0` disables the cache
 
 The largest number of analyzed headers that tessera keeps in memory, in a cache that every decision of the process shares: a header already in the cache is not analyzed again. The key of an entry is the first 512 bytes of the header, so an entry holds at most 512 bytes of the header and its record. When the cache has no room for a new header, its record takes the place of one that no decision has found recently: the records that decisions keep finding stay. The cache can make room this way before it holds this number of entries. The number of entries never exceeds this limit, however many different headers clients send. A decision never waits to store its record: when other decisions are using that part of the cache at that moment, tessera does not keep the record, and a later decision analyzes the header again. A lookup in the cache can wait, briefly, for another decision that is storing a record. `0` disables the cache: tessera analyzes the header of every decision that reads `ua`.
+
+An entry takes about 400 bytes with the header of a browser, and up to about 800 bytes with a header of 512 bytes or more. The default cache then takes about 4 MB, and a cache of `1000000` entries up to about 800 MB.
 
 [`tessera_enrichment_user_agent_cache_lookups_total`](./metrics.md#tessera-enrichment-user-agent-cache-lookups-total) counts the lookups in the cache, and [`tessera_enrichment_user_agent_cache_entries`](./metrics.md#tessera-enrichment-user-agent-cache-entries) reports its entries.
 
@@ -804,6 +815,17 @@ What `contains` answers when the set is unavailable, because its last successful
 **Allowed:** positive
 
 The largest number of entries of the set. An entry is a value of the source: an item of `values`, or a line of `file` that holds a value. A value written twice counts twice, so the limit bounds both the memory of the set and the work of reading it. In an area set, an entry is a polygon: a `Polygon` counts one, and a `MultiPolygon` one for each of its polygons. More entries make the whole source invalid, at the first value or polygon beyond the limit.
+
+An entry takes memory as long as the set is in use. These figures are the memory that one copy holds, measured with sets of one million entries and with GeoJSON documents of 300,000 to 500,000 vertices:
+
+| Type | Memory of an entry |
+| --- | --- |
+| `cidr` | About 20 bytes for IPv4 `/24` networks, and up to about 70 bytes for single IPv4 addresses and IPv6 `/64` networks. |
+| `asn` | About 20 bytes. |
+| `string` | About 60 bytes, plus the bytes of the string. |
+| `area` | About 18 bytes for each vertex of small polygons, such as circles of 50 vertices, and about 30 bytes for each vertex of polygons of thousands of vertices. |
+
+While tessera reads a new version of the file, the copy in use and the new one are both in memory. [Size the memory](../guide/kubernetes.md#size-the-memory) adds up the sets with the rest of the data.
 
 ## `policy`
 
@@ -1165,4 +1187,4 @@ tessera warns when the value can be an attribute whose values clients choose, di
 **Default:** required\
 **Allowed:** `1` to `100000`; at most `150000` for all the metrics together
 
-The largest number of series of the metric, its distinct combinations of the values of its labels. When the metric has `max_series` series, a decision with a new combination is not counted in it, and tessera counts it in [`tessera_custom_metric_overflow_total`](./metrics.md#tessera-custom-metric-overflow-total) and reports it in [`custom_metric_overflow`](./logs.md#custom-metric-overflow); the existing series go on counting. The `max_series` of all the metrics add up to at most `150000`, or the configuration is invalid. [`tessera config validate`](./cli.md#tessera-config-validate) prints the `max_series` of each metric and their sum, the largest number of series that the custom metrics add to `/metrics`.
+The largest number of series of the metric, its distinct combinations of the values of its labels. When the metric has `max_series` series, a decision with a new combination is not counted in it, and tessera counts it in [`tessera_custom_metric_overflow_total`](./metrics.md#tessera-custom-metric-overflow-total) and reports it in [`custom_metric_overflow`](./logs.md#custom-metric-overflow); the existing series go on counting. The `max_series` of all the metrics add up to at most `150000`, or the configuration is invalid. [`tessera config validate`](./cli.md#tessera-config-validate) prints the `max_series` of each metric and their sum, the largest number of series that the custom metrics add to `/metrics`. A series takes about 130 bytes of memory with five labels of 12 bytes, and about 1,500 bytes with ten labels of 128 bytes, the longest value.
