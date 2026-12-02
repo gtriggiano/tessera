@@ -19,6 +19,7 @@ The documentation is the source of truth, and every page has a Markdown version.
 | The Envoy filter and cluster | `https://gtriggiano.github.io/tessera/guide/connect-envoy.md` |
 | The client address behind proxies | `https://gtriggiano.github.io/tessera/guide/client-address.md` |
 | Ports, probes, shutdown and the security checklist | `https://gtriggiano.github.io/tessera/guide/deployment.md` |
+| What tessera trusts, and what Envoy must guarantee | `https://gtriggiano.github.io/tessera/architecture/security.md` |
 | Kubernetes manifests and memory sizing | `https://gtriggiano.github.io/tessera/guide/kubernetes.md` |
 | Rules, audit mode, missing data | `https://gtriggiano.github.io/tessera/guide/policy-rules.md` |
 | Sets, and their files | `https://gtriggiano.github.io/tessera/guide/sets.md` |
@@ -127,4 +128,4 @@ Do not report the deployment as done before each check that you can run has pass
 7. **Audit, then enforce.** While `policy.mode: audit`, `tessera_policy_audit_mode` is `1`, and the denials that tessera would have applied show with `enforced=false` in the `decision` events and in `tessera_decisions_total`. Switch to `enforce` when the user agrees that they are the expected ones, then check that `tessera_policy_audit_mode` is `0`.
 8. **The data is healthy.** `tessera_rule_evaluation_errors_total` stays at zero: its `cause` label names what is missing, such as `client_ip_missing`. `tessera_set_available` is `1` for every set. The log has no `msg=set_load_failed` or `msg=database_load_failed` event. Load the alerts of the monitoring guide.
 
-Then list for the user what the checks cannot see, for review by hand: the number of trusted proxies, the exposure of both ports, `failure_mode_allow` and the path normalization in Envoy. The security checklist of the deployment guide lists them. When a check fails, find the symptom in the troubleshooting guide before you change the configuration.
+Then list for the user what the checks cannot see, for review by hand: the number of trusted proxies, the exposure of both ports, `failure_mode_allow` and the path normalization in Envoy. The security checklist of the deployment guide lists them, and the security model page explains why each one matters. When a check fails, find the symptom in the troubleshooting guide before you change the configuration.

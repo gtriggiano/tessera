@@ -6,7 +6,7 @@ description: "What tessera does when data is missing, an expression fails, it is
 
 **tessera** fails closed. A condition that it cannot evaluate counts against allowing, and missing data never turns a denial into an allow unless the configuration says so. This page lists each situation that tessera handles, what it does, and the key or rule that changes it.
 
-To go from a symptom, such as every request denied, to its cause, start with [Troubleshooting](../guide/troubleshooting.md).
+To go from a symptom, such as every request denied, to its cause, start with [Troubleshooting](../guide/troubleshooting.md). [Failure behavior](../architecture/failure-behavior.md) explains the mechanisms behind these rows.
 
 ## Rules and conditions
 

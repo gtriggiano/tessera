@@ -63,7 +63,7 @@ log:
 - Substitution applies to values only, not to keys or integers.
 - It happens after YAML parsing: the inserted text is never read as YAML, and is checked as the value of the key.
 - A substitution in an expression becomes part of the expression, which tessera then compiles. Substitute there only values without quotes or backslashes.
-- `tessera config print` shows every value that contains a substitution as `[REDACTED]`, even when the substitution inserted its default. [`tessera eval`](./cli.md#the-output) shows such values as `[REDACTED]` too.
+- `tessera config print` shows every value that contains a substitution as `[REDACTED]`, even when the substitution inserted its default. [`tessera eval`](./cli.md#the-output) shows them as `[REDACTED]` in the descriptions of the rules, the responses and the upstream headers.
 
 ### Relative paths
 

@@ -541,11 +541,13 @@ tessera eval --config rules.yaml \
 | `upstream` | Only for a request that Envoy sends on, when the configuration has upstream headers: `set`, the headers that tessera sets, by name, with their values, redacted as in the text output, and `remove`, the names of the headers that it removes, in the order of the names. Either can be empty. |
 | `metrics` | Only for a configuration with custom metrics: one object for each metric, in the order of the names, with `name`, the exported name, and `counted`; with `counted: true`, `labels`, the values of the labels by name, and `errors`, the causes of the labels that failed, by name, absent when none did; otherwise `when`, `false` or `indeterminate`, and `cause` with `indeterminate`. |
 
-Both outputs show as `[REDACTED]` each value of the configuration that contains an [environment variable substitution](./configuration.md#environment-variables), as `tessera config print` does:
+Both outputs show these values as `[REDACTED]` when they contain an [environment variable substitution](./configuration.md#environment-variables), as `tessera config print` does:
 
 - the description of a rule;
 - the body and each header of a response, those that a rule takes from `policy.deny_response` included;
 - the value of an upstream header whose expression contains a substitution.
+
+A label of a custom metric shows the value that its expression computes, even when the expression contains a substitution.
 
 The text and the JSON output are meant for reading and for trying a policy. They are not part of the [public interface](./versioning.md#public-interface): a new release can change their fields and their form.
 

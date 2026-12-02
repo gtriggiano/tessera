@@ -4,7 +4,7 @@ description: "How tessera decides a request, step by step, and how it is built s
 
 # How tessera works
 
-This page follows a request through **tessera**, from Envoy's check to the response and the log event. It then explains how tessera is built so that a decision reads memory only.
+This page follows a request through **tessera**, from Envoy's check to the response and the log event. It then sums up how tessera is built, which the [Architecture](../architecture/index.md) pages explain in detail.
 
 ## The path of a request
 
@@ -93,45 +93,19 @@ Neither listener has authentication by default. Let only Envoy reach the gRPC li
 
 ### A decision reads memory only
 
-tessera loads the sets and the enrichment databases into memory before it opens its listeners ([Startup](../reference/cli.md#startup)). From then on, a decision reads only what tessera holds in memory. It touches no disk and no network, and never waits for standard output. With [`server.tls`](../reference/configuration.md#server-tls), the TLS handshake of a new connection checks the certificate files, before any decision on that connection.
+tessera loads the sets and the enrichment databases into memory before it opens its listeners. From then on, a decision reads only what tessera holds in memory. It touches no disk and no network, and never waits for standard output.
 
-The work that needs files or standard output runs in the background. So does the counting of the custom metrics, so that the response does not wait for it:
-
-| On the request path, for each decision | In the background |
-| --- | --- |
-| Read the request and its client address, then evaluate the rules in order, with the enrichments and the sets that they read. | Check each set file and each database file every `refresh`, and replace the copy in use when the file has new valid content. |
-| Compute the upstream headers of a request that Envoy sends on. | Make a set read from a file unavailable once its copy is older than its [`max_staleness`](../reference/configuration.md#sets-name-max-staleness), and available again at its next successful check. |
-| Count the decision in the built-in metrics, queue its `decision` event with its decision fields when tessera writes one, queue the decision for the custom metrics when the configuration has some, and answer Envoy. | Write the queued `decision` events to standard output, and the reports of the conditions that could not be evaluated. Evaluate the custom metrics of each queued decision, and count it in them. |
-
-A full queue never slows a decision:
-
-- a `decision` event that does not fit its queue is dropped and counted ([The queue of decision events](../reference/logs.md#the-queue-of-decision-events));
-- a decision that does not fit the queue of the custom metrics is dropped from them and counted ([When tessera counts](../reference/metrics.md#when-tessera-counts)).
-
-The probes of the admin listener read memory only, and nothing that the admin listener does is on the path of a decision ([Fixed limits](../reference/admin-endpoints.md#fixed-limits)).
+The work that needs files or standard output runs in the background, and so does the counting of the custom metrics. A full queue drops a `decision` event or a custom metric count, and never slows a decision. [Request flow](../architecture/request-flow.md#off-the-path-of-a-decision) shows what runs on the path of a decision and what runs in the background.
 
 ### The configuration is read once, the data updates
 
-tessera reads its configuration file once, when it starts. It checks all of it before it opens a socket: every key, every expression, every set and every database. An error stops it with exit status 2 before it serves anything ([Startup](../reference/cli.md#startup)). The configuration does not change while tessera runs: a change to the file takes effect when tessera starts again.
+tessera reads its configuration file once, when it starts. It checks all of it before it opens a socket: every key, every expression, every set and every database. An error stops it with exit status 2 before it serves anything ([Startup](../architecture/lifecycle.md#startup)). A change to the file takes effect when tessera starts again.
 
-The data that the configuration points to changes without a restart. tessera checks each set file every [`sets.<name>.refresh`](../reference/configuration.md#sets-name-refresh), and each database file every [`enrichment.geo.refresh`](../reference/configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](../reference/configuration.md#enrichment-asn-refresh). At each check:
-
-- A file with new valid content replaces the copy in use, atomically.
-- A file that is missing or invalid changes nothing: tessera keeps the copy in use.
-- A set read from a file becomes unavailable only once its copy is older than its `max_staleness`. A database never does.
-
-The [failure modes](../reference/failure-modes.md) list what happens in each case. The set and enrichment metrics count every check, and their log events report each new copy and each failure.
+The data that the configuration points to changes without a restart. tessera checks each set file every [`sets.<name>.refresh`](../reference/configuration.md#sets-name-refresh), and each database file every [`enrichment.geo.refresh`](../reference/configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](../reference/configuration.md#enrichment-asn-refresh). It replaces the copy in use, atomically, when the file has new valid content. A file that is missing or invalid changes nothing. A set read from a file becomes unavailable only once its copy is older than its [`sets.<name>.max_staleness`](../reference/configuration.md#sets-name-max-staleness); a database never does. [Sets, databases and refresh](../architecture/sets-and-refresh.md) explains the checks, and the [failure modes](../reference/failure-modes.md) list each case.
 
 ### What a decision reads
 
-Each decision reads one consistent state. Every expression of a decision reads the same request and the same copies of the sets and the databases: those in use when the decision started. That holds for a condition, an upstream header, a decision field and a custom metric alike. A copy replaced meanwhile serves the next decisions ([Sets](../reference/expressions.md#sets) in the expression language reference).
-
-tessera computes an enrichment only when an expression reads it, at the first read in a decision. Every later read in the same decision reuses the result:
-
-- for `geo` and `asn`, tessera looks the client address up in the database;
-- for `ua`, tessera analyzes the `user-agent` header.
-
-A request that a rule decides before any expression reads an enrichment computes none ([When tessera computes an enrichment](../reference/expressions.md#when-tessera-computes-an-enrichment)). The records of recent `user-agent` headers stay in a cache of limited size that every decision shares, and a header found there is not analyzed again ([`enrichment.user_agent.cache_entries`](../reference/configuration.md#enrichment-user-agent-cache-entries)).
+Every expression of a decision reads the same request, and the copies of the sets and the databases in use when the decision started ([Copies in use and snapshots](../architecture/sets-and-refresh.md#copies-in-use-and-snapshots)). tessera computes an enrichment only when an expression reads it, once per decision ([When tessera computes an enrichment](../reference/expressions.md#when-tessera-computes-an-enrichment)).
 
 ### Failures close
 
@@ -140,9 +114,7 @@ A condition is indeterminate when tessera cannot evaluate it: the client address
 - a `deny` rule denies;
 - an `allow` rule does not match, and tessera evaluates the next rule.
 
-Missing data can make tessera deny a request that it would have allowed with the data. It never makes tessera allow a request that it would have denied, unless the configuration says otherwise for that data, as [`sets.<name>.on_unavailable`](../reference/configuration.md#sets-name-on-unavailable) does for a set.
-
-[Conditions that cannot be evaluated](./policy-rules.md#conditions-that-cannot-be-evaluated) shows how to write rules with this in mind, and the [failure modes](../reference/failure-modes.md) list every case.
+Missing data can make tessera deny a request that it would have allowed with the data. It never makes tessera allow a request that it would have denied, unless the configuration says otherwise for that data, as [`sets.<name>.on_unavailable`](../reference/configuration.md#sets-name-on-unavailable) does for a set. [Fail closed](../architecture/rule-evaluation.md#fail-closed) explains why, and [Failure behavior](../architecture/failure-behavior.md) covers the other failures. [Conditions that cannot be evaluated](./policy-rules.md#conditions-that-cannot-be-evaluated) shows how to write rules with this in mind.
 
 When Envoy gets no decision, because tessera is unreachable, too slow or fails the call, Envoy decides as its `failure_mode_allow` says. Set it to `false`, as [Deny when tessera does not answer](./connect-envoy.md#deny-when-tessera-does-not-answer) shows.
 

@@ -42,7 +42,7 @@ These checks need no trust in the agent:
 - [Audit mode](./policy-rules.md#audit-a-policy) puts the policy in front of real traffic without denying a request. The `decision` events then show each denial that tessera would apply.
 - [`/readyz`](../reference/admin-endpoints.md#readyz) on the admin listener tells whether an instance is ready.
 
-Review by hand what these checks cannot see. The [security checklist](./deployment.md#security-checklist) lists it:
+Review by hand what these checks cannot see. The [security checklist](./deployment.md#security-checklist) lists them, and the [security model](../architecture/security.md) explains why each matters:
 
 - `failure_mode_allow: false` and the path normalization in Envoy ([Connect Envoy](./connect-envoy.md#deny-when-tessera-does-not-answer)).
 - The source of the client address, and the number of proxies that tessera trusts ([Set the client address](./client-address.md)).

@@ -177,8 +177,9 @@ func poll(t *testing.T, url string, accept func(status int) bool) (int, string) 
 	return 0, ""
 }
 
-// TestEnvoy sends a request through Envoy for each policy.default_action, and
-// stops tessera with a signal.
+// TestEnvoy sends a request through Envoy for each policy.default_action,
+// then pauses tessera and stops it with a signal: Envoy then denies the
+// request.
 func TestEnvoy(t *testing.T) {
 	e := setUp(t)
 	for _, tc := range []struct {
@@ -209,6 +210,18 @@ func TestEnvoy(t *testing.T) {
 				t.Fatalf("through Envoy: %d %q, want %d %q", status, body, tc.status, tc.body)
 			}
 
+			// A paused tessera does not answer: past the timeout of the
+			// filter, Envoy denies the request with the status of
+			// status_on_error and an empty body, whatever the policy.
+			docker(t, "pause", tessera)
+			// A failed poll ends the test before the unpause below.
+			t.Cleanup(func() { _, _ = dockerOutput("unpause", tessera) })
+			status, body = poll(t, "http://"+front+"/", func(int) bool { return true })
+			docker(t, "unpause", tessera)
+			if status != http.StatusServiceUnavailable || body != "" {
+				t.Fatalf("through Envoy with tessera paused: %d %q, want 503 and an empty body", status, body)
+			}
+
 			docker(t, "stop", "--timeout", "30", tessera)
 			if code := docker(t, "inspect", "--format", "{{.State.ExitCode}}", tessera); code != "0" {
 				t.Fatalf("tessera exited with status %s", code)
@@ -221,6 +234,14 @@ func TestEnvoy(t *testing.T) {
 				if !bytes.Contains(logs, []byte(event)) {
 					t.Fatalf("no%s event in the logs of tessera:\n%s", strings.TrimSuffix(event, "\n"), logs)
 				}
+			}
+
+			// Without tessera, Envoy denies the request with the status of
+			// status_on_error and an empty body, whatever the policy:
+			// failure_mode_allow is false.
+			status, body = poll(t, "http://"+front+"/", func(int) bool { return true })
+			if status != http.StatusServiceUnavailable || body != "" {
+				t.Fatalf("through Envoy without tessera: %d %q, want 503 and an empty body", status, body)
 			}
 		})
 	}

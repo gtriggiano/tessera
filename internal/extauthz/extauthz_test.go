@@ -1,8 +1,10 @@
 package extauthz
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -16,6 +18,8 @@ import (
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -401,6 +405,120 @@ func TestMaxConcurrentStreams(t *testing.T) {
 	if peak := b.peak.Load(); peak != 2 {
 		t.Fatalf("%d concurrent calls, want 2", peak)
 	}
+}
+
+// A client that does not keep to the limit that tessera announces, unlike
+// Envoy and grpc-go, gets each call beyond server.max_concurrent_streams on
+// one connection refused with the HTTP/2 error REFUSED_STREAM; the calls
+// within the limit get their decision.
+func TestMaxConcurrentStreamsRefusesTheNextCall(t *testing.T) {
+	b := newBlocker()
+	release := sync.OnceFunc(func() { close(b.release) })
+	defer release()
+	c, err := net.Dial("tcp", start(t, NewServer(b, Options{MaxConnections: 16, MaxConcurrentStreams: 2})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(c, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	fr := http2.NewFramer(c, c)
+	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+	if err := fr.WriteSettings(); err != nil {
+		t.Fatal(err)
+	}
+	// next reads the frames of tessera until one that is not a SETTINGS
+	// frame, a PING or a WINDOW_UPDATE, and acknowledges the settings.
+	next := func() http2.Frame {
+		t.Helper()
+		for {
+			f, err := fr.ReadFrame()
+			if err != nil {
+				t.Fatalf("reading a frame: %v", err)
+			}
+			switch f := f.(type) {
+			case *http2.SettingsFrame:
+				if !f.IsAck() {
+					if v, ok := f.Value(http2.SettingMaxConcurrentStreams); !ok || v != 2 {
+						t.Fatalf("SETTINGS_MAX_CONCURRENT_STREAMS %d, %t; want 2", v, ok)
+					}
+					if err := fr.WriteSettingsAck(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case *http2.PingFrame, *http2.WindowUpdateFrame:
+			default:
+				return f
+			}
+		}
+	}
+	var block bytes.Buffer
+	enc := hpack.NewEncoder(&block)
+	call := func(stream uint32) {
+		t.Helper()
+		block.Reset()
+		for _, h := range [][2]string{{":method", "POST"}, {":scheme", "http"}, {":path", "/envoy.service.auth.v3.Authorization/Check"}, {":authority", "tessera"}, {"content-type", "application/grpc"}, {"te", "trailers"}} {
+			if err := enc.WriteField(hpack.HeaderField{Name: h[0], Value: h[1]}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := fr.WriteHeaders(http2.HeadersFrameParam{StreamID: stream, BlockFragment: block.Bytes(), EndHeaders: true}); err != nil {
+			t.Fatal(err)
+		}
+		// An empty CheckRequest: a gRPC message of 0 bytes, not compressed.
+		if err := fr.WriteData(stream, true, make([]byte, 5)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	call(1)
+	call(3)
+	for range 2 {
+		select {
+		case <-b.entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the calls within the limit did not reach the decision")
+		}
+	}
+	call(5)
+	for {
+		f := next()
+		if rst, ok := f.(*http2.RSTStreamFrame); ok && rst.StreamID == 5 {
+			if rst.ErrCode != http2.ErrCodeRefusedStream {
+				t.Fatalf("the third call was reset with %v, want REFUSED_STREAM", rst.ErrCode)
+			}
+			break
+		}
+	}
+	select {
+	case <-b.entered:
+		t.Fatal("the third call reached the decision")
+	default:
+	}
+
+	// The two calls in progress end with their decision.
+	release()
+	done := map[uint32]string{}
+	for len(done) < 2 {
+		if h, ok := next().(*http2.MetaHeadersFrame); ok && h.StreamEnded() {
+			done[h.StreamID] = valueOf(h, "grpc-status")
+		}
+	}
+	if want := map[uint32]string{1: "0", 3: "0"}; !reflect.DeepEqual(done, want) {
+		t.Fatalf("grpc-status by stream %v, want %v", done, want)
+	}
+}
+
+// valueOf returns the value of the header name of h, or "" without it.
+func valueOf(h *http2.MetaHeadersFrame, name string) string {
+	for _, f := range h.RegularFields() {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 // countingDialer counts the connections a client opens.

@@ -1,13 +1,15 @@
 import type { DefaultTheme } from 'vitepress'
 
-// Top navigation and per-section sidebars for the two sections: Guide
-// (/guide/) and Reference (/reference/). A guide's sidebar entry is the title
-// of its page. Every entry must be a page that exists: llms.ts builds llms.txt
-// from the sidebar and fails on an entry without a page. A page listed in two
-// groups, such as the configuration examples, appears once in llms.txt.
+// Top navigation and per-section sidebars for the three sections: Guide
+// (/guide/), Architecture (/architecture/) and Reference (/reference/). A
+// guide's sidebar entry is the title of its page. Every entry must be a page
+// that exists: llms.ts builds llms.txt from the sidebar and fails on an entry
+// without a page. A page listed in two groups, such as the configuration
+// examples, appears once in llms.txt.
 
 export const nav: DefaultTheme.NavItem[] = [
   { text: 'Guide', link: '/guide/what-is-tessera', activeMatch: '^/guide/' },
+  { text: 'Architecture', link: '/architecture/', activeMatch: '^/architecture/' },
   { text: 'Reference', link: '/reference/configuration', activeMatch: '^/reference/' },
 ]
 
@@ -51,6 +53,28 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         { text: 'Monitor with Prometheus', link: '/guide/monitoring' },
         { text: 'Count decisions with custom metrics', link: '/guide/custom-metrics' },
         { text: 'Troubleshooting', link: '/guide/troubleshooting' },
+      ],
+    },
+  ],
+  '/architecture/': [
+    {
+      text: 'Overview',
+      items: [{ text: 'Architecture overview', link: '/architecture/' }],
+    },
+    {
+      text: 'How it works',
+      items: [
+        { text: 'Request flow', link: '/architecture/request-flow' },
+        { text: 'Rule evaluation', link: '/architecture/rule-evaluation' },
+        { text: 'Sets, databases and refresh', link: '/architecture/sets-and-refresh' },
+        { text: 'Startup, readiness and shutdown', link: '/architecture/lifecycle' },
+      ],
+    },
+    {
+      text: 'Failures and security',
+      items: [
+        { text: 'Failure behavior', link: '/architecture/failure-behavior' },
+        { text: 'Security model', link: '/architecture/security' },
       ],
     },
   ],

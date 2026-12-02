@@ -168,12 +168,18 @@ Deploy a new policy in audit mode first. With [`policy.mode: audit`](../referenc
 
 ## Security checklist
 
+The [security model](../architecture/security.md) explains what tessera trusts, and why each item matters.
+
+- Every listener of Envoy whose requests tessera must decide has the `ext_authz` filter ([Add the filter](./connect-envoy.md#add-the-filter)).
 - Envoy denies a request when it gets no decision: [`failure_mode_allow: false`](./connect-envoy.md#deny-when-tessera-does-not-answer).
 - Only Envoy reaches the gRPC listener ([The listener](../reference/grpc-api.md#the-listener)). On a network that others share, the listener requires TLS with a client certificate ([Encrypt the connection with TLS](./connect-envoy.md#encrypt-the-connection-with-tls)).
 - Only your probes and Prometheus reach the admin listener ([Admin endpoints](../reference/admin-endpoints.md)).
 - tessera reads the client address from a source that you trust ([Set the client address](./client-address.md)).
+- Clients reach Envoy only through the proxies that [`client_ip`](../reference/configuration.md#client-ip) counts ([Set the client address](./client-address.md)).
 - Envoy normalizes the path, and rejects header names with underscores ([Normalize the path](./connect-envoy.md#normalize-the-path), [Reject header names with underscores](./connect-envoy.md#reject-header-names-with-underscores)).
 - Headers that carry secrets are declared in [`secret_headers`](../reference/configuration.md#secret-headers), and never logged.
+- Only you can write the configuration file, the set files and the databases ([Data files](../architecture/security.md#data-files)).
+- The image or the archive that you run has passed `gh attestation verify` ([Verify a release](./installation.md#verify-a-release)).
 
 ## Verify it
 

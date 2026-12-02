@@ -705,6 +705,49 @@ func TestCertificateValidityWarnings(t *testing.T) {
 	}
 }
 
+// A certificate that expires while tessera runs stays in use: tessera goes on
+// serving it, without reading its files again, a client that checks its dates
+// refuses it, and a connection opened before goes on working.
+func TestCertificateExpiresWhileServing(t *testing.T) {
+	ca := tlstest.NewAuthority(t, "tessera test CA")
+	pair := ca.Issue(t, tlstest.Leaf{NotAfter: time.Now().Add(time.Hour)})
+	f := newTLSFiles(t)
+	f.write(t, pair)
+	clock := newTestClock()
+	var reads atomic.Int32
+	h := launch(t, baseConfig("allow", f.server(false, "")), Options{certificateHooks: certificateHooks{now: clock.now, read: func(context.Context) { reads.Add(1) }}})
+	grpcAddress, adminAddress := h.addresses()
+	client := &tls.Config{RootCAs: ca.Pool(), ServerName: "localhost"}
+	open := dialTLS(t, grpcAddress, client)
+	if got := served(t, open); got.Cmp(pair.Leaf.SerialNumber) != 0 {
+		t.Fatalf("certificate %v, want %v", got, pair.Leaf.SerialNumber)
+	}
+
+	// Two hours later, for tessera and for its clients. tessera never reads
+	// its clock to judge the certificate: the clock of the client,
+	// tls.Config.Time, is what makes the certificate expired, as Envoy's
+	// does. The clock of tessera only moves past its checks of the files.
+	clock.set(2 * time.Hour)
+	later := client.Clone()
+	later.Time = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	handshakeFails(t, grpcAddress, later)
+	waitMetric(t, adminAddress, handshakeErrorsLine(1))
+	if got := newConnection(t, grpcAddress, &tls.Config{InsecureSkipVerify: true}); got.Cmp(pair.Leaf.SerialNumber) != 0 {
+		t.Fatalf("a new connection got the certificate %v, want the expired %v", got, pair.Leaf.SerialNumber)
+	}
+	if got := served(t, open); got.Cmp(pair.Leaf.SerialNumber) != 0 {
+		t.Fatalf("the open connection: certificate %v, want %v", got, pair.Leaf.SerialNumber)
+	}
+	if got := reads.Load(); got != 0 {
+		t.Errorf("%d reads of the files, want 0", got)
+	}
+	hasMetric(t, adminAddress, notAfterLine(pair))
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents(t, certificateEvents(h), []string{loadedEvent(pair)})
+}
+
 // A Unix socket can have TLS too.
 func TestServeTLSOnAUnixSocket(t *testing.T) {
 	ca := tlstest.NewAuthority(t, "tessera test CA")
