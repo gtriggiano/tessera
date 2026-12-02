@@ -128,87 +128,7 @@ Share an `emptyDir` volume between tessera and two `geoipupdate` containers:
 - an init container that downloads the databases once, before tessera starts;
 - a container that downloads every new release.
 
-Keep the account ID and the license key in a Secret, which the `geoipupdate` containers read as files:
-
-```sh
-kubectl create secret generic maxmind --from-file=account-id=account-id.txt --from-file=license-key=license-key.txt
-```
-
-```yaml [deployment.yaml]
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: tessera
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: tessera
-  template:
-    metadata:
-      labels:
-        app: tessera
-    spec:
-      initContainers:
-        - name: geoipupdate-first
-          image: ghcr.io/maxmind/geoipupdate:v8.0.0
-          env:
-            - name: GEOIPUPDATE_ACCOUNT_ID_FILE
-              value: /run/secrets/maxmind/account-id
-            - name: GEOIPUPDATE_LICENSE_KEY_FILE
-              value: /run/secrets/maxmind/license-key
-            - name: GEOIPUPDATE_EDITION_IDS
-              value: GeoLite2-ASN GeoLite2-City
-          volumeMounts:
-            - name: maxmind
-              mountPath: /run/secrets/maxmind
-              readOnly: true
-            - name: geoip
-              mountPath: /usr/share/GeoIP
-      containers:
-        - name: tessera
-          image: ghcr.io/gtriggiano/tessera:{{VERSION}}
-          ports:
-            - containerPort: 9001
-            - containerPort: 9090
-          volumeMounts:
-            - name: config
-              mountPath: /etc/tessera
-              readOnly: true
-            - name: geoip
-              mountPath: /var/lib/geoip
-              readOnly: true
-        - name: geoipupdate
-          image: ghcr.io/maxmind/geoipupdate:v8.0.0
-          env:
-            - name: GEOIPUPDATE_ACCOUNT_ID_FILE
-              value: /run/secrets/maxmind/account-id
-            - name: GEOIPUPDATE_LICENSE_KEY_FILE
-              value: /run/secrets/maxmind/license-key
-            - name: GEOIPUPDATE_EDITION_IDS
-              value: GeoLite2-ASN GeoLite2-City
-            - name: GEOIPUPDATE_FREQUENCY
-              value: "24"
-          volumeMounts:
-            - name: maxmind
-              mountPath: /run/secrets/maxmind
-              readOnly: true
-            - name: geoip
-              mountPath: /usr/share/GeoIP
-      volumes:
-        - name: config
-          configMap:
-            name: tessera-config
-        - name: maxmind
-          secret:
-            secretName: maxmind
-        - name: geoip
-          emptyDir: {}
-```
-
-The ConfigMap `tessera-config` holds the tessera configuration as `config.yaml`, which the image reads at `/etc/tessera/config.yaml`.
-
-Add the probes and the grace period of [Deploy and shut down](./deployment.md#probes) to the container of tessera.
+The manifests of [Deploy on Kubernetes](./kubernetes.md) do so in each pod, for both of their topologies. The `geoipupdate` containers read the account ID and the license key as files, from a Secret `maxmind` ([Store the MaxMind account in a Secret](./kubernetes.md#store-the-maxmind-account-in-a-secret)).
 
 Each pod downloads the databases in its init container when it starts, and each of these downloads counts towards your account's daily limit. With many replicas, or pods that restart often, let one `geoipupdate` CronJob write to a PersistentVolumeClaim that every pod mounts read-only. Your cluster needs a storage class with the access mode `ReadWriteMany`:
 
@@ -263,7 +183,7 @@ spec:
 Then switch the Deployment to the claim:
 
 1. Run the job once before you deploy tessera, with `kubectl create job --from=cronjob/geoipupdate geoipupdate-first`.
-2. In the Deployment above, leave out the init container, the `geoipupdate` container and the volume `maxmind`.
+2. In the Deployment of [Deploy on Kubernetes](./kubernetes.md), leave out the init container `geoipupdate-first`, the container `geoipupdate` and the volumes `maxmind` and `geoipupdate-tmp`.
 3. Replace the `emptyDir` of the volume `geoip` with the claim, read-only:
 
    ```yaml [deployment.yaml]

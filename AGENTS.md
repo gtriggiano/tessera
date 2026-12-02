@@ -27,6 +27,7 @@ Go is the version in `go.mod`; an installed Go 1.21 or later downloads it unless
 | `make fmt` | Formats the Go sources. |
 | `go test -race -count=1 ./internal/cli -run TestVersionJSON` | One package or one test while iterating. Finish with `make check`. |
 | `make test-e2e` | Builds an image of tessera from the working tree and runs it in Docker with Envoy and a test upstream. Needs Docker; not part of `make check` or `make ci`. |
+| `make test-k8s` | Builds an image of tessera from the working tree, creates a kind cluster, applies the examples of `docs/examples/kubernetes/`, sends requests through Envoy, also during a rolling restart, checks the NetworkPolicies and that a failed update of the databases keeps the pods ready, and deletes the cluster. kind is pinned in the Makefile and built into `.cache/tools/`, and kubectl runs in the node: no kubectl on the host. Needs Docker; not part of `make check` or `make ci`. |
 | `make fuzz` | Bounded fuzzing of each fuzz target, 10 seconds each by default (`FUZZ_TIME`). A new fuzz target gets its line in the Makefile. |
 | `make bench` | Benchmarks of one decision over ten typical rules, alone, after a rule on a set of 100,000 and of 1,000,000 networks, after two rules on `geo` and `asn` in databases as large as GeoLite2 City and ASN, after a rule on `ua` with the cache warm and cold, after a rule on an area of 10,000 geofences, and with upstream headers and decision fields (time, memory, allocations and latency percentiles, from one goroutine and from many); of the sets: lookups, memory per entry, reading one million entries; of the areas: lookups in geofences and in large polygons, reading large GeoJSON documents, memory per vertex and peak during repeated reads; of the databases: lookups with decoding, reading, memory of one copy and peak during repeated reads; of the analysis of the user-agent header: cold and warm cache, from one goroutine and from many, the slowest headers, memory of the cache; and of the custom metrics: the hand-over of a decision to their queue, the work of a worker for a metric of 1, 5 and 10 labels, a scrape of 10,000 and 100,000 series whose values repeat or all differ, memory of a series and of a queued decision. Not part of `make check` or `make ci`. |
 | `make docs-install` | Installs the locked documentation dependencies (`npm ci`), once. |
@@ -39,7 +40,7 @@ Go is the version in `go.mod`; an installed Go 1.21 or later downloads it unless
 
 `make fmt` and `make fmt-check` list files with `git ls-files`: they fail outside a Git work tree.
 
-The tests of `make check` need no credentials, Docker or external service: they test the listeners with clients in the same process, on loopback. The first build downloads Go modules, and `make vuln`, `make workflows-check`, `make workflows-audit`, `make licenses`, `make licenses-check`, `make docs-install` and the first `make release-check` download tools, and `make test-e2e` pulls images: they need network access. In a sandbox that cannot write the default caches, keep them in the ignored `.cache/` directory:
+The tests of `make check` need no credentials, Docker or external service: they test the listeners with clients in the same process, on loopback. The first build downloads Go modules, and `make vuln`, `make workflows-check`, `make workflows-audit`, `make licenses`, `make licenses-check`, `make docs-install` and the first `make release-check` download tools, and `make test-e2e` and `make test-k8s` pull images: they need network access. In a sandbox that cannot write the default caches, keep them in the ignored `.cache/` directory:
 
 ```sh
 export GOMODCACHE="$PWD/.cache/go-mod" GOCACHE="$PWD/.cache/go-build" npm_config_cache="$PWD/.cache/npm"
@@ -66,6 +67,7 @@ A change also updates every documentation page that states its facts: the rows b
 | The example data of `internal/mmdbtest/` | `go test ./internal/config -run TestExampleDatabases -update` to regenerate the databases of `docs/examples/`, then `make check` |
 | The expression language: an attribute, a function, a type or a limit in `internal/expr/` | `make check`, then update `docs/reference/expressions.md` and run `make docs-build` and `make docs-check` |
 | An update of `cel.dev/cel-go`, or what an expression costs: the revision of the cost model of CEL, or the cost of a call that tessera evaluates in place of the interpreter of cel-go (`internal/expr/`) | `make check`: `TestCosts`, `TestCostLimitBoundary` and `TestCostModelRevision` fail when the cost of a condition or the pinned revision 1 changes, which tessera adopts only deliberately, as a change of the expression language (what to do: [CONTRIBUTING.md § Dependabot](CONTRIBUTING.md#dependabot)), with `docs/reference/expressions.md`, `make docs-build` and `make docs-check`; then `make bench`, before and after |
+| The Kubernetes examples (`docs/examples/kubernetes/`), their test (`internal/k8s/`), or the kind version or node image in the Makefile | `make check`, then `make test-k8s` when Docker is available; update the outputs of `docs/guide/kubernetes.md` from a run on kind, and `docs/reference/examples.md`, then `make docs-build` and `make docs-check` |
 | `serve`, the responses to Envoy, the `Dockerfile` or `internal/e2e/` | `make check`, then `make test-e2e` when Docker is available; update `docs/reference/cli.md` or `docs/reference/grpc-api.md`, and the guides that run tessera: `docs/guide/quickstart.md`, `docs/guide/connect-envoy.md` and `docs/guide/deployment.md`; then `make docs-build` and `make docs-check` |
 | The admin endpoints (`internal/admin/`) | `make check`, then update `docs/reference/admin-endpoints.md` and the guides that use them, such as `docs/guide/deployment.md` and `docs/guide/monitoring.md`, and run `make docs-build` and `make docs-check` |
 | A log event or its fields (`internal/telemetry/`) | `make check`, then update `docs/reference/logs.md` and the lines that the guides quote (`git grep -n 'msg=<event>' -- docs/guide`), and run `make docs-build` and `make docs-check` |
@@ -106,10 +108,11 @@ internal/telemetry/     Log events, in logfmt or JSON; the decision event and it
 internal/mmdbtest/      Tests only: a writer of MMDB databases, databases of example data, and databases as large as GeoLite2 for the benchmarks
 internal/tlstest/       Tests only: certificate authorities, certificates and keys generated for the tests, never committed
 internal/e2e/           Tests only, build tag e2e: Envoy, a tessera image and an upstream in Docker
-internal/release/       Tests only: version references in README.md and the docs
+internal/k8s/           Tests only: the Envoy image of the Kubernetes examples; behind the build tag k8s, the examples on a kind cluster
+internal/release/       Tests only: version references in README.md, the docs and the Kubernetes examples
 internal/agentdocs/     Tests only: consistency of this file, CLAUDE.md and the skills
 docs/                   Site: guide/ (what tessera is and how it works, quickstart, installation, how-to guides to connect Envoy, deploy, write the policy and monitor, troubleshooting), reference/ (configuration, configuration examples, expressions, bot names, CLI, gRPC API, admin endpoints, metrics, logs, failure modes, container image, versioning, changelog)
-docs/examples/          Complete configurations, loaded by tests and included in the pages
+docs/examples/          Complete configurations and the Kubernetes manifests, loaded by tests and included in the pages
 docs/public/            Static files of the site, such as config.schema.json (generated by a test)
 docs/.vitepress/        Site configuration, navigation, theme, and the files for AI agents (llms.ts)
 docs/scripts/           Link and diagram checks, and the assembly of the site with versions
@@ -151,7 +154,7 @@ Every behavior change updates the documentation in the same pull request. The ru
 - Keep each fact in its home (values in `docs/reference/`, tasks in `docs/guide/`) and link to it. A code change updates every page that states its facts, the guides that quote it included (see [Checks to run before you finish](#checks-to-run-before-you-finish)).
 - Every `.md` file under `docs/` becomes a published page: put nothing else there, agent instructions included.
 - `make docs-build` and `make docs-dev` write `docs/reference/bot-names.md`, the bot names reference, from the code, and Git ignores it: never edit it. Its names come from `internal/useragent/`, its text from `internal/botnames/`.
-- A page names the release it documents with the placeholder `{{VERSION}}`, never the version itself. A Go test in `make check` reads the version references in the pages and in `README.md`, and fails on a literal version where the placeholder belongs.
+- A page names the release it documents with the placeholder `{{VERSION}}`, never the version itself. A Go test in `make check` reads the version references in the pages and in `README.md`, and fails on a literal version where the placeholder belongs. A file that pages include with `<<<` is not replaced: the Kubernetes examples name the image of tessera with the version of `.release-please-manifest.json`, on a line that ends with `# x-release-please-version`, and `release-please-config.json` lists them in `extra-files`, so that the Release PR updates them; the build removes the marker from the pages.
 - Go tests in `make check` also compare the configuration reference with the code and the metrics reference with the registry, and load every `yaml [config.yaml]` snippet and every file in `docs/examples/`: follow the formats in [CONTRIBUTING.md § Pages guarded by tests](CONTRIBUTING.md#pages-guarded-by-tests). Prose and free-text constraints are not checked: verify them against the code yourself.
 - In every example of a rule, write its keys in the order `name`, `description`, `action`, `mode`, `when`, `response`, and those of `response` in the order `status`, `body`, `headers`: `TestRuleKeyOrder` checks the snippets, `docs/examples/` and `internal/e2e/testdata/`. tessera itself reads the keys in any order.
 
@@ -169,7 +172,7 @@ Pull requests are squash-merged: the title becomes the commit on `main`, and rel
 ## CI, workflows and release tooling
 
 - Actions are pinned to full commit SHAs, workflows start with no permissions and each job requests only what it needs, and checkouts do not persist credentials. Keep it that way in any workflow you touch.
-- The govulncheck, actionlint, go-licenses, zizmor, GoReleaser and syft versions are Makefile variables. The last three are repeated as inputs in `.github/workflows/ci.yml` and `release.yml`: change them together.
+- The govulncheck, actionlint, go-licenses, zizmor, GoReleaser, syft and kind versions, and the kind node image, are Makefile variables. GoReleaser, syft and zizmor are repeated as inputs in `.github/workflows/ci.yml` and `release.yml`: change them together.
 
 ## Boundaries
 

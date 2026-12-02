@@ -1,0 +1,14 @@
+# What the test applies to the cluster: the two topologies of
+# docs/examples/kubernetes/ in the namespaces tessera and edge, an Envoy that
+# calls the central service from the namespace envoy, a test upstream next
+# to each Envoy, and a client pod in the namespaces monitoring and other.
+# The test adds the image of tessera built from the working tree, and the
+# ConfigMap geoip with the example databases of docs/examples/.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - central
+  - sidecar
+  - envoy
+  - clients.yaml

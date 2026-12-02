@@ -1,0 +1,11 @@
+# kubectl apply -k reads this file: the objects of tessera.yaml, and the
+# ConfigMap tessera-config from config.yaml. The name of the ConfigMap ends
+# with a hash of its content, so a change of config.yaml rolls out new pods.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - tessera.yaml
+configMapGenerator:
+  - name: tessera-config
+    files:
+      - config.yaml

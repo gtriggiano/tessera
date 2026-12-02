@@ -95,8 +95,8 @@ func writtenRules(t *testing.T, data string) int {
 }
 
 // TestRuleKeyOrder checks the order of the keys of every rule in the
-// configuration snippets of the documentation, in docs/examples/ and in the
-// configurations of the end-to-end test.
+// configuration snippets of the documentation, in docs/examples/, in the
+// Kubernetes examples and in the configurations of the end-to-end test.
 func TestRuleKeyOrder(t *testing.T) {
 	sources := map[string]string{}
 	for where, snippet := range docsConfigSnippets(t) {
@@ -115,6 +115,14 @@ func TestRuleKeyOrder(t *testing.T) {
 			name, _ := filepath.Rel(repoRoot, file)
 			sources[filepath.ToSlash(name)] = string(data)
 		}
+	}
+	for _, file := range kubernetesConfigurations(t) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, _ := filepath.Rel(repoRoot, file)
+		sources[filepath.ToSlash(name)] = string(data)
 	}
 	checked := 0
 	for where, data := range sources {

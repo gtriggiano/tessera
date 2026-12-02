@@ -40,30 +40,7 @@ The admin listener answers two probes ([Admin endpoints](../reference/admin-endp
 
 There is no startup period to wait for. tessera loads every set, every database and its certificate before it opens its listeners, and exits with status 2 when one cannot be loaded. A probe never sees an instance that is open but not ready. Envoy can use the [gRPC health service](../reference/grpc-api.md#health-service), which reports the same state.
 
-The image has no shell, so a probe cannot run a command in it: use HTTP probes. A fragment of a Kubernetes Deployment, with the probes and the grace period:
-
-```yaml [deployment.yaml]
-spec:
-  template:
-    spec:
-      terminationGracePeriodSeconds: 30
-      containers:
-        - name: tessera
-          image: ghcr.io/gtriggiano/tessera:{{VERSION}}
-          ports:
-            - name: grpc
-              containerPort: 9001
-            - name: admin
-              containerPort: 9090
-          livenessProbe:
-            httpGet:
-              path: /livez
-              port: admin
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: admin
-```
+The image has no shell, so a probe cannot run a command in it: use HTTP probes. The manifests of [Deploy on Kubernetes](./kubernetes.md) set both probes, and the grace period of the next section.
 
 ## Shut down without cutting requests
 
@@ -244,6 +221,7 @@ With no call in progress, the stop takes about `server.drain_delay`, 5 seconds.
 
 ## Next steps
 
+- [Deploy on Kubernetes](./kubernetes.md): manifests for a central service, and for tessera next to Envoy.
 - [Monitor with Prometheus](./monitoring.md): scrape the admin listener, and alert on what matters.
 - [Troubleshooting](./troubleshooting.md): from a symptom to its cause.
 - [Container image](../reference/container-image.md): the tags to deploy, and what the image contains.

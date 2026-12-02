@@ -15,6 +15,12 @@ import type { MarkdownRenderer } from 'vitepress'
 // Markdown twins. A relative path that does not lead to a file in
 // docs/public/ fails the build.
 
+// The Kubernetes examples end the line of the image of tessera with a
+// marker that release-please reads, to write the version of each release
+// there. Pages show the files without it: publishIncludedFile removes it, in
+// the HTML and in the Markdown twins, and docs/scripts/check-links.mjs fails
+// on a built file that still shows it.
+
 // The origin of the published site, as in docs/scripts/check-links.mjs.
 const origin = 'https://gtriggiano.github.io'
 const directive = /^(#[ \t]*yaml-language-server:[ \t]*\$schema=)(\S+)[ \t]*$/gm
@@ -34,6 +40,14 @@ export function publishSchemaPaths(content: string, file: string, srcDir: string
   })
 }
 
+const releaseMarker = /[ \t]+# x-release-please-version[ \t]*$/gm
+
+// publishIncludedFile returns content, the text of file, as a page shows it:
+// with its schema paths published, and without the markers of release-please.
+export function publishIncludedFile(content: string, file: string, srcDir: string, base: string): string {
+  return publishSchemaPaths(content, file, srcDir, base).replace(releaseMarker, '')
+}
+
 export function schemaPathFence(md: MarkdownRenderer, srcDir: string, base: string): void {
   const fallback = md.renderer.rules.fence
   if (!fallback) throw new Error('schema-path: markdown-it fence renderer not found')
@@ -46,7 +60,7 @@ export function schemaPathFence(md: MarkdownRenderer, srcDir: string, base: stri
     const [file, region] = token.src ?? []
     if (file && !region && existsSync(file) && statSync(file).isFile()) {
       const content = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-      const published = publishSchemaPaths(content, file, srcDir, base)
+      const published = publishIncludedFile(content, file, srcDir, base)
       if (published !== content) {
         // The development server watches the included files.
         env?.includes?.push(file)

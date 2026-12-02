@@ -6,6 +6,8 @@
 // (http(s) to other hosts, mailto:) and bare "#" are ignored.
 // It also checks the addresses of the published site that are written out in
 // full in the Markdown version of the pages: each must be a file of the build.
+// And it fails on a built file that shows a marker of release-please, which
+// the build removes from the files that pages include (schema-path.ts).
 // Run it after `vitepress build`, with the same DOCS_BASE. Node built-ins only.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -131,8 +133,17 @@ for (const name of [...files].filter((f) => f.endsWith('.md'))) {
   }
 }
 
+// The one legitimate text that could trip this check is the title of a released
+// commit that names the marker, in CHANGELOG.md, which the changelog page
+// includes. release-please owns that file: exclude the page here instead.
+for (const name of [...files].filter((f) => /\.(html|md|txt|js|json)$/.test(f))) {
+  if (readFileSync(join(dist, name), 'utf8').includes('x-release-please')) {
+    failures.push(`${name}: shows a marker of release-please`)
+  }
+}
+
 if (failures.length) {
-  console.error(`check-links: ${failures.length} broken internal link(s) or anchor(s):`)
+  console.error(`check-links: ${failures.length} broken internal link(s) or anchor(s), or release-please marker(s):`)
   for (const failure of failures) console.error(`  ${failure}`)
   process.exit(1)
 }

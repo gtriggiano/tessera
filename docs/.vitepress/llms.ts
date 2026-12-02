@@ -14,14 +14,15 @@
 // frontmatter removed, included files expanded, the version placeholder
 // replaced, containers turned into block quotes and code groups into labeled
 // fences. In a file included with <<<, a relative schema path becomes an
-// address, as in the HTML (schema-path.ts). The build fails on a construct
-// that this file cannot rewrite.
+// address and a marker of release-please goes, as in the HTML
+// (schema-path.ts). The build fails on a construct that this file cannot
+// rewrite.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve } from 'node:path'
 import type { DefaultTheme, HeadConfig, SiteConfig, TransformContext } from 'vitepress'
 import { setReleaseVersion } from './release-version'
-import { publishSchemaPaths } from './schema-path'
+import { publishIncludedFile } from './schema-path'
 
 type Frontmatter = Record<string, any>
 
@@ -120,7 +121,7 @@ function plainMarkdown(srcDir: string, base: string, page: string, source: strin
       if (!snippet) return fail(page, `unsupported snippet: ${line}`)
       const [, path, lang, label] = snippet
       const file = includedFile(srcDir, page, path)
-      const text = publishSchemaPaths(readIncluded(srcDir, page, path).replace(/\n$/, ''), file, srcDir, base)
+      const text = publishIncludedFile(readIncluded(srcDir, page, path).replace(/\n$/, ''), file, srcDir, base)
       // A fence longer than any run of backticks in the file.
       const ticks = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((run) => run[0].length + 1)))
       emitLabel(label)

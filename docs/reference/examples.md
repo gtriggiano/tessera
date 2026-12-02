@@ -1,5 +1,5 @@
 ---
-description: "Complete, tested tessera configuration files: rules, sets, areas, enrichments, upstream headers, the user-agent header and custom metrics."
+description: "Complete, tested tessera configuration files: rules, sets, areas, enrichments, upstream headers, the user-agent header, custom metrics and Kubernetes."
 ---
 
 # Configuration examples
@@ -17,6 +17,7 @@ The repository ships complete configuration files in `docs/examples/`, with the 
 | [`upstream.yaml`](#upstream-headers-and-decision-fields) | Upstream headers and decision fields | [Shape responses and logs](../guide/responses-and-logs.md) |
 | [`user-agent.yaml`](#client-software) | Rules on the client software | [Enrich requests](../guide/enrichments.md#recognize-the-client-software) |
 | [`custom-metrics.yaml`](#custom-metrics) | Counters of decisions with labels | [Count decisions with custom metrics](../guide/custom-metrics.md) |
+| [`kubernetes/`](#kubernetes) | Manifests of a central service, and of tessera next to Envoy | [Deploy on Kubernetes](../guide/kubernetes.md) |
 
 The [configuration reference](./configuration.md) describes every key. The files of a release are in its [`docs/examples/` directory](https://github.com/gtriggiano/tessera/tree/v{{VERSION}}/docs/examples).
 
@@ -106,3 +107,7 @@ Rules on the [`geo`](./expressions.md#geo) and [`asn`](./expressions.md#asn) enr
 <<< @/examples/custom-metrics.yaml{yaml}
 
 Two [custom metrics](./configuration.md#metrics-custom). `tessera_x_geo_decisions_total` counts the decisions by host, continent, country and action. `tessera_x_asn_denials_total` counts the denials by host, watched autonomous system and rule. The labels write `other` for a host or an autonomous system outside the sets, which bounds the series. Adapt it: list your hosts and autonomous systems in the sets, and size each `max_series` ([Count decisions with custom metrics](../guide/custom-metrics.md)).
+
+## Kubernetes
+
+`kubernetes/central/` and `kubernetes/sidecar/` hold the manifests of [Deploy on Kubernetes](../guide/kubernetes.md), which `kubectl apply --kustomize` reads. In each directory, `kustomization.yaml` puts the tessera configuration, `config.yaml`, in a ConfigMap. A test validates `config.yaml` as it validates the other examples. Its databases are the files that `geoipupdate` writes in the pod, which the test does not read. The manifests of a release name the image of that release. Adapt them: replace the policy, the selectors of the NetworkPolicies and the application behind Envoy.

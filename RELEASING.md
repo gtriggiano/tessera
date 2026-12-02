@@ -5,7 +5,7 @@ This is the runbook for maintainers. Contributors only need the [commit message 
 ## How a release works
 
 - Every pull request is squash-merged with a Conventional Commits title, so each commit on `main` says what kind of change it is.
-- [release-please](https://github.com/googleapis/release-please) keeps a **Release PR** open, titled `chore(main): release X.Y.Z`. It holds the next version, the new section of `CHANGELOG.md` and the version references in `README.md`, and it updates itself on every push to `main`. When nothing visible to users has changed since the last release, there is no Release PR.
+- [release-please](https://github.com/googleapis/release-please) keeps a **Release PR** open, titled `chore(main): release X.Y.Z`. It holds the next version, the new section of `CHANGELOG.md` and the version references in `README.md` and in the Kubernetes examples, and it updates itself on every push to `main`. When nothing visible to users has changed since the last release, there is no Release PR.
 - **Merging the Release PR is the release.** The Release workflow then:
   1. creates the tag `vX.Y.Z` and a draft GitHub Release with the changelog section;
   2. builds with [GoReleaser](https://goreleaser.com/) the archives for Linux and macOS on amd64 and arm64, the checksums, the SBOMs and the image `ghcr.io/gtriggiano/tessera:X.Y.Z` for linux/amd64 and linux/arm64, from the same binaries; in parallel it builds the documentation of this version;
@@ -38,7 +38,7 @@ A release relies on these settings. Check them when something behaves unexpected
 2. When you want to release, open the Release PR and check:
    - the **version** in the title;
    - the new section of **`CHANGELOG.md`**; to fix an entry, see [Fix a version or a changelog entry](#fix-a-version-or-a-changelog-entry);
-   - the **version references** updated in `README.md`, and the **checks** green.
+   - the **version references** updated in `README.md` and in the Kubernetes examples, and the **checks** green.
 3. Optionally, write an introduction at the top of the Release PR description just before merging: the release notes are taken from there. To have it in `CHANGELOG.md` too, push a commit to the Release PR branch. Do both last: release-please rewrites the Release PR on every push to `main`.
 4. **Squash and merge.** Follow the Release workflow in the Actions tab.
 5. When it ends, the release is marked Latest, the site shows the new version, and `docker pull ghcr.io/gtriggiano/tessera:latest` gets the new image.
@@ -54,7 +54,7 @@ A release candidate lets people try a version before it is released, for example
 3. The workflow creates the tag `vX.Y.Z-rc.N` on the current `main`, with `N` one more than the last candidate of that version, and runs the same pipeline. The result is a pre-release (never Latest), the image `X.Y.Z-rc.N` (the floating tags do not move) and the documentation under `/tessera/next/`.
 4. If the candidate has problems, fix them with normal pull requests and run step 2 again. When it is good, release as above: the final version comes from the current `main`.
 
-Candidates do not go through release-please, so on `main` `CHANGELOG.md` and the version references in `README.md` keep showing the last release. The documentation built for the candidate, under `/tessera/next/`, shows the candidate's version in every image tag and installation command. A candidate cut before the first release, such as `1.0.0-rc.1`, is published without documentation: the site root is built from the latest release and there is none yet, so `publish` leaves the documentation link out of the notes and the **Documentation site** job is skipped. Once the first release exists, such a candidate is older than it, and `/tessera/next/` only holds a candidate newer than the latest release.
+Candidates do not go through release-please, so on `main` `CHANGELOG.md` and the version references in `README.md` and in the Kubernetes examples keep showing the last release. The documentation built for the candidate, under `/tessera/next/`, shows the candidate's version in every image tag and installation command. A candidate cut before the first release, such as `1.0.0-rc.1`, is published without documentation: the site root is built from the latest release and there is none yet, so `publish` leaves the documentation link out of the notes and the **Documentation site** job is skipped. Once the first release exists, such a candidate is older than it, and `/tessera/next/` only holds a candidate newer than the latest release.
 
 ## Fix a version or a changelog entry
 
@@ -101,7 +101,7 @@ Actions → **Release** → **Run workflow** → choose the tag `vX.Y.Z` or `vX.
 - **Dependabot pull requests**: weekly, and monthly for the base image; versions newer than 7 days are not proposed, except for security updates. Review and merge them. `deps:` ones make the Release PR propose a patch release; `docs(deps-dev):` and `ci:` ones do not.
 - **Go version**: after each Go security release, open a `deps: bump Go to 1.27.N` pull request that updates `go.mod`. `CONTRIBUTING.md` also names the Go version, outside the version references that release-please updates.
 - **Security workflow**: if `govulncheck` reports a reachable vulnerability in the latest release, fix it (usually with a `deps:` update) and release a patch. The image scan results are in the Security tab.
-- **Pinned tools**: the versions of `govulncheck`, `actionlint`, `go-licenses`, `zizmor`, GoReleaser and `syft` are Makefile variables that Dependabot does not update; the last three are also inputs of the workflows. Bump them together, by hand.
+- **Pinned tools**: the versions of `govulncheck`, `actionlint`, `go-licenses`, `zizmor`, GoReleaser, `syft` and kind, and the kind node image, are Makefile variables that Dependabot does not update; `zizmor`, GoReleaser and `syft` are also inputs of the workflows. Bump them together, by hand. The Envoy and `geoipupdate` images of the end-to-end test and of the Kubernetes examples are pinned by digest too: Dependabot proposes their updates every month, one pull request per image ([CONTRIBUTING.md § Dependabot](CONTRIBUTING.md#dependabot)).
 - **Scorecard**: check the score and its alerts in the Security tab.
 
 ## Verify a release

@@ -22,10 +22,17 @@ import (
 // build replaces with the release it documents (docs/.vitepress/config.mts):
 // a page can name the version more than once on a line, as in a download URL,
 // and no release PR has to touch it.
+//
+// The files in docs/examples/, which pages include with <<<, are not
+// replaced. A Kubernetes example names the image of tessera literally, so
+// that the manifests of a release run that release, on a line that ends with
+// the inline marker: release-please's generic updater replaces the first
+// SemVer string of such a line, in the files listed in extra-files.
 const (
-	blockStart  = "<!-- x-release-please-start-version -->"
-	blockEnd    = "<!-- x-release-please-end -->"
-	placeholder = "{{VERSION}}"
+	blockStart   = "<!-- x-release-please-start-version -->"
+	blockEnd     = "<!-- x-release-please-end -->"
+	inlineMarker = "# x-release-please-version"
+	placeholder  = "{{VERSION}}"
 )
 
 var (
@@ -138,6 +145,86 @@ func checkPageReferences(name, content string) (problems []string) {
 	return problems
 }
 
+// checkExampleReferences returns the problems of a file in docs/examples/: a
+// version reference on a line without the inline marker, a marker elsewhere
+// than at the end of the line of an image of tessera, a version on that line
+// different from the released one or not alone, the placeholder, which the
+// build does not replace in an included file, an image tag that is not a full
+// version and a VERSION shell variable. marked reports whether the file has
+// at least one marked line.
+func checkExampleReferences(name, content, version string) (problems []string, marked bool) {
+	for i, line := range strings.Split(content, "\n") {
+		at := fmt.Sprintf("%s:%d", name, i+1)
+		if strings.Contains(line, placeholder) {
+			problems = append(problems, fmt.Sprintf("%s: %s in a file that pages include: the build does not replace it, write the version on a line that ends with %s", at, placeholder, inlineMarker))
+		}
+		if versionVariable.MatchString(line) {
+			problems = append(problems, at+": a VERSION shell variable: write the version, on a line that ends with "+inlineMarker)
+		}
+		for _, m := range imageTag.FindAllStringSubmatch(line, -1) {
+			if tag := m[1]; tag != placeholder && !semver.MatchString(tag) {
+				problems = append(problems, fmt.Sprintf("%s: image tag %q: write the version, on a line that ends with %s", at, tag, inlineMarker))
+			}
+		}
+		if strings.Contains(line, "x-release-please") {
+			if !strings.HasSuffix(strings.TrimRight(line, " \t"), " "+inlineMarker) {
+				problems = append(problems, fmt.Sprintf("%s: write the marker %s at the end of the line of the image", at, inlineMarker))
+				continue
+			}
+			marked = true
+			if !references[0].MatchString(line) {
+				problems = append(problems, at+": the marker is not on the line of an image of tessera")
+			}
+			found := semver.FindAllString(line, -1)
+			if len(found) > 1 {
+				problems = append(problems, fmt.Sprintf("%s: %d versions on a marked line (%s): release-please replaces only the first", at, len(found), strings.Join(found, ", ")))
+			}
+			for _, v := range found {
+				if v != version {
+					problems = append(problems, fmt.Sprintf("%s: version %s on a marked line, want %s (the version in .release-please-manifest.json)", at, v, version))
+				}
+			}
+			continue
+		}
+		for _, re := range references {
+			for _, m := range re.FindAllStringSubmatch(line, -1) {
+				problems = append(problems, fmt.Sprintf("%s: %q is on a line without %s: release-please would not update it", at, m[0], inlineMarker))
+			}
+		}
+	}
+	return problems, marked
+}
+
+func TestCheckExampleReferences(t *testing.T) {
+	const version = "0.2.0"
+	for _, tc := range []struct {
+		name, content string
+		wantProblem   string // empty: no problem
+		wantMarked    bool
+	}{
+		{name: "no references", content: "policy:\n  default_action: deny\n"},
+		{name: "marked image", content: "          image: ghcr.io/gtriggiano/tessera:0.2.0 # x-release-please-version\n", wantMarked: true},
+		{name: "another image", content: "image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb\n"},
+		{name: "image without the marker", content: "image: ghcr.io/gtriggiano/tessera:0.2.0\n", wantProblem: "on a line without"},
+		{name: "version changed by hand", content: "image: ghcr.io/gtriggiano/tessera:0.1.9 # x-release-please-version\n", wantProblem: "version 0.1.9 on a marked line", wantMarked: true},
+		{name: "two versions on a marked line", content: "image: ghcr.io/gtriggiano/tessera:0.2.0 # 0.2.0 x-release-please-version\n", wantProblem: "at the end of the line"},
+		{name: "another version on a marked line", content: "image: ghcr.io/gtriggiano/tessera:0.2.0 # go 1.27.3 # x-release-please-version\n", wantProblem: "2 versions on a marked line", wantMarked: true},
+		{name: "marker without an image", content: "version: 0.2.0 # x-release-please-version\n", wantProblem: "not on the line of an image", wantMarked: true},
+		{name: "block marker", content: "# x-release-please-start-version\nimage: ghcr.io/gtriggiano/tessera:0.2.0\n# x-release-please-end\n", wantProblem: "at the end of the line"},
+		{name: "placeholder", content: "image: ghcr.io/gtriggiano/tessera:{{VERSION}}\n", wantProblem: "does not replace it"},
+		{name: "floating image tag", content: "image: ghcr.io/gtriggiano/tessera:latest\n", wantProblem: `image tag "latest"`},
+		{name: "VERSION variable", content: "TAG=${VERSION}\n", wantProblem: "VERSION shell variable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			problems, marked := checkExampleReferences("tessera.yaml", tc.content, version)
+			if marked != tc.wantMarked {
+				t.Errorf("marked = %v, want %v", marked, tc.wantMarked)
+			}
+			checkProblems(t, problems, tc.wantProblem)
+		})
+	}
+}
+
 func TestCheckReadmeReferences(t *testing.T) {
 	const version = "0.2.0"
 	block := func(lines ...string) string {
@@ -210,7 +297,8 @@ func checkProblems(t *testing.T, problems []string, want string) {
 	}
 }
 
-// TestRepositoryVersionReferences checks README.md and every page in docs/.
+// TestRepositoryVersionReferences checks README.md, every page in docs/ and
+// every file in docs/examples/.
 func TestRepositoryVersionReferences(t *testing.T) {
 	version := manifestVersion(t)
 	extraFiles := configuredExtraFiles(t)
@@ -228,7 +316,7 @@ func TestRepositoryVersionReferences(t *testing.T) {
 		t.Errorf("%s has version blocks but is not in extra-files in release-please-config.json: the release PR would not update it", readme)
 	}
 	for _, name := range extraFiles {
-		if strings.HasPrefix(name, "docs/") {
+		if strings.HasPrefix(name, "docs/") && !strings.HasPrefix(name, "docs/examples/") {
 			t.Errorf("extra-files in release-please-config.json lists %s: the pages in docs/ write %s, which the documentation build replaces", name, placeholder)
 		}
 		if _, err := os.Stat(filepath.Join(repoRoot, name)); err != nil {
@@ -246,25 +334,37 @@ func TestRepositoryVersionReferences(t *testing.T) {
 		if d.IsDir() {
 			return nil
 		}
-		// The build does not replace the placeholder in the files that pages
-		// include with <<<.
-		example := filepath.Base(filepath.Dir(path)) == "examples"
-		if !example && !strings.HasSuffix(path, ".md") {
-			return nil
-		}
 		rel, err := filepath.Rel(repoRoot, path)
 		if err != nil {
 			return err
+		}
+		rel = filepath.ToSlash(rel)
+		// The build does not replace the placeholder in the files that pages
+		// include with <<<.
+		example := strings.HasPrefix(rel, "docs/examples/")
+		if !example && !strings.HasSuffix(path, ".md") {
+			return nil
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		for _, p := range checkPageReferences(filepath.ToSlash(rel), string(data)) {
+		if !example {
+			for _, p := range checkPageReferences(rel, string(data)) {
+				t.Error(p)
+			}
+			return nil
+		}
+		problems, marked := checkExampleReferences(rel, string(data), version)
+		for _, p := range problems {
 			t.Error(p)
 		}
-		if example && strings.Contains(string(data), placeholder) {
-			t.Errorf("%s: %s in an included file: the build would not replace it", filepath.ToSlash(rel), placeholder)
+		listed := slices.Contains(extraFiles, rel)
+		if marked && !listed {
+			t.Errorf("%s names the version on a marked line but is not in extra-files in release-please-config.json: the release PR would not update it", rel)
+		}
+		if listed && !marked {
+			t.Errorf("extra-files in release-please-config.json lists %s, which has no line that ends with %s", rel, inlineMarker)
 		}
 		return nil
 	})

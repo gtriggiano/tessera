@@ -22,7 +22,9 @@
     ".": {
       "initial-version": "1.0.0",
       "extra-files": [
-        { "type": "generic", "path": "README.md" }
+        { "type": "generic", "path": "README.md" },
+        { "type": "generic", "path": "docs/examples/kubernetes/central/tessera.yaml" },
+        { "type": "generic", "path": "docs/examples/kubernetes/sidecar/proxy.yaml" }
       ]
     }
   }

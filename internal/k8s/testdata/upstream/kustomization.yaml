@@ -1,0 +1,11 @@
+# The test upstream, in the namespace of the overlay that includes it: every
+# request on port 8081 of the Service upstream gets 200 with the body
+# "upstream", so that the test knows that the request reached it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - upstream.yaml
+configMapGenerator:
+  - name: upstream-config
+    files:
+      - envoy.yaml

@@ -18,10 +18,15 @@ UVX ?= uvx
 # .github/workflows/ci.yml and release.yml.
 GORELEASER_VERSION := v2.19.0
 SYFT_VERSION := v1.55.0
+# kind and the image of its node, the default image of that kind release,
+# pinned by digest.
+KIND_VERSION := v0.33.0
+KIND_NODE_IMAGE := kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 TOOLS_DIR := $(CURDIR)/.cache/tools
 GORELEASER := $(TOOLS_DIR)/goreleaser-$(GORELEASER_VERSION)/goreleaser
 SYFT_DIR := $(TOOLS_DIR)/syft-$(SYFT_VERSION)
 GO_LICENSES := $(TOOLS_DIR)/go-licenses-$(GO_LICENSES_VERSION)/go-licenses
+KIND := $(TOOLS_DIR)/kind-$(KIND_VERSION)/kind
 # The file that make licenses writes; make licenses-check writes it elsewhere.
 LICENSES_FILE = THIRD_PARTY_LICENSES
 # The platforms of the release binaries, as in .goreleaser.yaml.
@@ -30,7 +35,7 @@ SNAPSHOT_FLAGS ?=
 FUZZ_TIME ?= 10s
 BENCH_TIME ?= 2s
 
-.PHONY: help build fmt fmt-check vet test test-e2e fuzz bench mod-check check ci vuln workflows-check workflows-audit licenses licenses-check release-check release-snapshot docs-install docs-audit docs-dev docs-build docs-check docs-preview
+.PHONY: help build fmt fmt-check vet test test-e2e test-k8s fuzz bench mod-check check ci vuln workflows-check workflows-audit licenses licenses-check release-check release-snapshot docs-install docs-audit docs-dev docs-build docs-check docs-preview
 
 help:
 	@echo "make check           Check Go formatting, modules, vet, tests and build"
@@ -38,6 +43,7 @@ help:
 	@echo "make build           Build tessera in bin/"
 	@echo "make fmt             Format Go sources"
 	@echo "make test-e2e        Run tessera in Docker with Envoy and a test upstream (needs Docker)"
+	@echo "make test-k8s        Apply the Kubernetes examples to a kind cluster and send requests through Envoy (needs Docker)"
 	@echo "make fuzz            Run each fuzz target for $(FUZZ_TIME)"
 	@echo "make bench           Run the benchmarks of a decision, of the sets, of the areas, of the databases, of the user-agent analysis and of the custom metrics for $(BENCH_TIME) each"
 	@echo "make vuln            Scan Go code using pinned govulncheck"
@@ -65,10 +71,12 @@ fmt-check:
 	@git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "make fmt-check: not inside a Git work tree; run gofmt -l on the Go files instead" >&2; exit 1; }
 	@files=$$(git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 "$(GOFMT)" -l) || exit $$?; if [ -n "$$files" ]; then echo "Go files need formatting:"; echo "$$files"; exit 1; fi
 
-# The end-to-end test builds only with the e2e tag: vet compiles it too.
+# The end-to-end test builds only with the e2e tag, and the test of the
+# Kubernetes examples with the k8s tag: vet compiles them too.
 vet:
 	$(GO) vet ./...
 	$(GO) vet -tags e2e ./internal/e2e
+	$(GO) vet -tags k8s ./internal/k8s
 
 test:
 	$(GO) test -race -count=1 ./...
@@ -77,6 +85,16 @@ test:
 # runs it in Docker with Envoy and a test upstream (internal/e2e).
 test-e2e:
 	$(GO) test -tags e2e -count=1 -v -timeout 10m ./internal/e2e
+
+# kind is built once per version into .cache/tools/. The test creates a kind
+# cluster with KIND_NODE_IMAGE, loads an image of tessera built from the
+# working tree, applies the examples of docs/examples/kubernetes/ with the
+# kubectl of the node, and deletes the cluster (internal/k8s).
+$(KIND):
+	GOBIN=$(dir $@) $(GO) install sigs.k8s.io/kind@$(KIND_VERSION)
+
+test-k8s: $(KIND)
+	KIND="$(KIND)" KIND_NODE_IMAGE="$(KIND_NODE_IMAGE)" $(GO) test -tags k8s -count=1 -v -timeout 20m ./internal/k8s
 
 # Each fuzz target gets one line, as in:
 #	$(GO) test ./internal/<package> -run='^$$' -fuzz=Fuzz<Name> -fuzztime=$(FUZZ_TIME) -fuzzminimizetime=1x -parallel=2

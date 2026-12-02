@@ -84,6 +84,29 @@ jobs:
       # and a test upstream.
       - run: make test-e2e
 
+  kubernetes:
+    name: Kubernetes examples
+    runs-on: ubuntu-latest
+    # Longer than the timeout of the test, 20 minutes, which ends its
+    # commands 3 minutes before, to dump its diagnostics and delete the
+    # cluster.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      # Creates a kind cluster, applies the examples of docs/examples/kubernetes/
+      # with an image of tessera built from the working tree, and sends
+      # requests through Envoy.
+      - run: make test-k8s
+
   workflows:
     name: Workflow audit
     runs-on: ubuntu-latest

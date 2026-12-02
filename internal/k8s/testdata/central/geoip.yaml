@@ -1,0 +1,33 @@
+# In place of the first download, which needs a MaxMind account, the init
+# container copies the example databases from the ConfigMap geoip to the
+# volume geoip. The container that keeps them up to date runs as in the
+# example, every 5 seconds, against an address where nothing listens: every
+# update fails, and the pod must stay ready.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tessera
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: geoipupdate-first
+          image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+          command: [cp, /seed/GeoLite2-City.mmdb, /seed/GeoLite2-ASN.mmdb, /usr/share/GeoIP/]
+          volumeMounts:
+            - name: seed
+              mountPath: /seed
+              readOnly: true
+      containers:
+        - name: geoipupdate
+          env:
+            - name: INTERVAL_SECONDS
+              value: "5"
+            - name: GEOIPUPDATE_HOST
+              value: http://127.0.0.1:1
+            - name: GEOIPUPDATE_RETRY_FOR
+              value: 1s
+      volumes:
+        - name: seed
+          configMap:
+            name: geoip

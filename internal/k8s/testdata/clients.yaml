@@ -1,0 +1,62 @@
+# A pod in the namespace monitoring, which the NetworkPolicies admit to the
+# admin listeners, and one in the namespace other, which they do not. The
+# test sends requests from them with bash, which the Envoy image has.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: monitoring
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+      command: [bash, -c, "trap 'exit 0' TERM; sleep infinity & wait"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: load
+          mountPath: /run/load
+  volumes:
+    # The test creates a file here to stop the requests it sends.
+    - name: load
+      emptyDir: {}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: other
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+      command: [bash, -c, "trap 'exit 0' TERM; sleep infinity & wait"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: load
+          mountPath: /run/load
+  volumes:
+    # The test creates a file here to stop the requests it sends.
+    - name: load
+      emptyDir: {}

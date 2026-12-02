@@ -273,9 +273,12 @@ func TestRepositoryExamples(t *testing.T) {
 		if exampleDataFile(file) {
 			continue // The file of a set or a database, read with its example.
 		}
+		if file == kubernetesDir {
+			continue // The Kubernetes examples: TestKubernetesConfigurations.
+		}
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			if filepath.Ext(file) != ".yaml" {
-				t.Fatal("docs/examples/ holds complete configurations, as .yaml files, the files of their sets, as .txt files or, for area sets, .geojson files, and their databases, as .mmdb files")
+				t.Fatal("docs/examples/ holds complete configurations, as .yaml files, the files of their sets, as .txt files or, for area sets, .geojson files, their databases, as .mmdb files, and the Kubernetes examples, in kubernetes/")
 			}
 			data, err := os.ReadFile(file)
 			if err != nil {
@@ -313,6 +316,132 @@ func TestRepositoryExamples(t *testing.T) {
 		if abs, err := filepath.Abs(file); err == nil && exampleDataFile(file) && !read[abs] {
 			t.Errorf("%s: no example reads this file", filepath.Base(file))
 		}
+	}
+}
+
+// kubernetesDir holds the Kubernetes examples: in each directory, a
+// kustomization.yaml whose configMapGenerator makes the ConfigMap of the
+// tessera configuration from a file config.yaml.
+var kubernetesDir = filepath.Join(examplesDir, "kubernetes")
+
+// kubernetesConfigurations returns the tessera configurations of the
+// Kubernetes examples: the files that a configMapGenerator of a
+// kustomization.yaml in kubernetesDir puts in a ConfigMap as config.yaml,
+// the key that the image reads. Each kustomization.yaml has exactly one.
+func kubernetesConfigurations(t *testing.T) []string {
+	t.Helper()
+	kustomizations, err := filepath.Glob(filepath.Join(kubernetesDir, "*", "kustomization.yaml"))
+	if err != nil || len(kustomizations) == 0 {
+		t.Fatalf("no kustomization.yaml in %s: %v", kubernetesDir, err)
+	}
+	var files []string
+	for _, kustomization := range kustomizations {
+		data, err := os.ReadFile(kustomization)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var k struct {
+			ConfigMapGenerator []struct {
+				Files []string `yaml:"files"`
+			} `yaml:"configMapGenerator"`
+		}
+		if err := yaml.Unmarshal(data, &k); err != nil {
+			t.Fatalf("%s: %v", kustomization, err)
+		}
+		found := 0
+		for _, g := range k.ConfigMapGenerator {
+			for _, f := range g.Files {
+				// A file is path, or key=path.
+				key, path, ok := strings.Cut(f, "=")
+				if !ok {
+					key, path = filepath.Base(f), f
+				}
+				if key == "config.yaml" {
+					files = append(files, filepath.Join(filepath.Dir(kustomization), filepath.FromSlash(path)))
+					found++
+				}
+			}
+		}
+		if found != 1 {
+			name, _ := filepath.Rel(repoRoot, kustomization)
+			t.Errorf("%s: %d configMapGenerator files are config.yaml, want 1: the tessera configuration of the example", filepath.ToSlash(name), found)
+		}
+	}
+	return files
+}
+
+// TestKubernetesConfigurations loads the tessera configuration of each
+// Kubernetes example, with every environment variable unset: a manifest
+// whose configuration tessera rejects fails. The files of the databases are
+// paths in the pod, which make test-k8s reads in the cluster. A ConfigMap
+// written in a manifest, with a config.yaml of its own, is checked too.
+func TestKubernetesConfigurations(t *testing.T) {
+	files := kubernetesConfigurations(t)
+	if len(files) == 0 {
+		t.Fatal("no kustomization.yaml in docs/examples/kubernetes/ makes a ConfigMap with a config.yaml")
+	}
+	schema, err := filepath.Abs(filepath.Join(repoRoot, "docs", "public", "config.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	configurations := map[string]bool{}
+	for _, file := range files {
+		configurations[file] = true
+		name, _ := filepath.Rel(repoRoot, file)
+		t.Run(filepath.ToSlash(name), func(t *testing.T) {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir, err := filepath.Abs(filepath.Dir(file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			relative, err := filepath.Rel(dir, schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			directive := "# yaml-language-server: $schema=" + filepath.ToSlash(relative)
+			if first, _, _ := strings.Cut(string(data), "\n"); first != directive {
+				t.Errorf("the first line must be %s", directive)
+			}
+			c, err := Load(file, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Redacted(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	err = filepath.WalkDir(kubernetesDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" || configurations[path] {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		decoder := yaml.NewDecoder(bytes.NewReader(data))
+		for {
+			var object struct {
+				Kind string            `yaml:"kind"`
+				Data map[string]string `yaml:"data"`
+			}
+			if err := decoder.Decode(&object); errors.Is(err, io.EOF) {
+				return nil
+			} else if err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			if config, ok := object.Data["config.yaml"]; ok && object.Kind == "ConfigMap" {
+				if _, err := Parse([]byte(config), nil); err != nil {
+					t.Errorf("%s: the config.yaml of a ConfigMap: %v", path, err)
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

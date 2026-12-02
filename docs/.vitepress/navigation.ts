@@ -32,6 +32,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         { text: 'Connect Envoy', link: '/guide/connect-envoy' },
         { text: 'Set the client address', link: '/guide/client-address' },
         { text: 'Deploy and shut down', link: '/guide/deployment' },
+        { text: 'Deploy on Kubernetes', link: '/guide/kubernetes' },
       ],
     },
     {

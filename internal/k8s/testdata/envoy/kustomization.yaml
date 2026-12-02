@@ -1,0 +1,14 @@
+# An Envoy in the namespace envoy that asks the central service, in the
+# namespace tessera, about every request, and the test upstream that it sends
+# the allowed requests to. Its pods have the label that the NetworkPolicy
+# tessera admits to the gRPC listener.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: envoy
+resources:
+  - proxy.yaml
+  - ../upstream
+configMapGenerator:
+  - name: envoy-config
+    files:
+      - envoy.yaml

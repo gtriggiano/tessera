@@ -639,24 +639,26 @@ func jsonSchemaCheck(t *testing.T, schema map[string]any, data []byte) []string 
 	return jsonSchemaProblems(t, schema, schema, jsonSchemaDocument(t, data), "configuration")
 }
 
-// The schema never rejects a file that tessera accepts: the examples, the
-// configuration snippets of the documentation, and the cases below.
+// The schema never rejects a file that tessera accepts: the examples, those
+// of Kubernetes included, the configuration snippets of the documentation,
+// and the cases below.
 func TestJSONSchemaAcceptsValidConfigurations(t *testing.T) {
 	schema := loadJSONSchema(t)
 	examples, err := filepath.Glob(filepath.Join(examplesDir, "*.yaml"))
 	if err != nil || len(examples) == 0 {
 		t.Fatalf("no examples found: %v", err)
 	}
-	for _, path := range examples {
+	for _, path := range append(examples, kubernetesConfigurations(t)...) {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Parse(data, nil); err != nil {
-			continue // Reported by TestRepositoryExamples.
+			continue // Reported by TestRepositoryExamples or TestKubernetesConfigurations.
 		}
+		name, _ := filepath.Rel(examplesDir, path)
 		for _, problem := range jsonSchemaCheck(t, schema, data) {
-			t.Errorf("%s: tessera accepts it, the schema does not: %s", filepath.Base(path), problem)
+			t.Errorf("%s: tessera accepts it, the schema does not: %s", filepath.ToSlash(name), problem)
 		}
 	}
 	for where, snippet := range docsConfigSnippets(t) {

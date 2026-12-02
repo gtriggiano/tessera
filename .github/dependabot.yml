@@ -22,16 +22,33 @@ updates:
       default-days: 7
     commit-message:
       prefix: deps
-  # The Envoy image of the end-to-end test, pinned by digest. It is not part
-  # of what tessera distributes, so its updates do not propose a release.
+  # The Envoy image of the end-to-end test, and the Envoy and geoipupdate
+  # images of the Kubernetes examples and of their test, pinned by digest.
+  # None is part of what tessera distributes, so their updates do not propose
+  # a release. One pull request moves an image in every directory at once:
+  # TestEnvoyImage requires the Envoy images to be equal. The image of
+  # tessera in the examples names the release, which release-please writes.
   - package-ecosystem: docker
-    directory: /internal/e2e/testdata
+    directories:
+      - /internal/e2e/testdata
+      - /docs/examples/kubernetes/central
+      - /docs/examples/kubernetes/sidecar
+      - /internal/k8s/testdata
+      - /internal/k8s/testdata/central
+      - /internal/k8s/testdata/sidecar
+      - /internal/k8s/testdata/envoy
+      - /internal/k8s/testdata/upstream
     schedule:
       interval: monthly
     cooldown:
       default-days: 7
     commit-message:
       prefix: test
+    ignore:
+      - dependency-name: "*gtriggiano/tessera"
+    groups:
+      images:
+        group-by: dependency-name
   - package-ecosystem: npm
     directory: /docs
     schedule:

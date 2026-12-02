@@ -1,0 +1,15 @@
+# kubectl apply -k reads this file: the objects of proxy.yaml, the ConfigMap
+# tessera-config from config.yaml and the ConfigMap envoy-config from
+# envoy.yaml. The name of each ConfigMap ends with a hash of its content, so
+# a change of either file rolls out new pods.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - proxy.yaml
+configMapGenerator:
+  - name: tessera-config
+    files:
+      - config.yaml
+  - name: envoy-config
+    files:
+      - envoy.yaml

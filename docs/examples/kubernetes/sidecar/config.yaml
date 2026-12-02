@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../../public/config.schema.json
+# The configuration of tessera next to Envoy, in the same pod.
+# kustomization.yaml makes the ConfigMap tessera-config from this file.
+server:
+  # The loopback interface of the pod: only the containers of the pod reach
+  # it, Envoy among them.
+  listen: 127.0.0.1:9001
+  # The kubelet stops tessera after Envoy, which sends no more calls: there
+  # is nothing to wait for.
+  drain_delay: 0s
+admin:
+  # The kubelet probes and Prometheus reach the address of the pod.
+  listen: ":9090"
+
+# The files that the geoipupdate containers write to the volume geoip.
+enrichment:
+  geo:
+    database: /var/lib/geoip/GeoLite2-City.mmdb
+  asn:
+    database: /var/lib/geoip/GeoLite2-ASN.mmdb
+
+sets:
+  office:
+    type: cidr
+    values:
+      - 203.0.113.0/24
+      - 2001:db8:cafe::/48
+  hosting:
+    type: asn
+    values: [64500, 64501]
+
+policy:
+  default_action: deny
+  rules:
+    - name: hosting-networks
+      description: Networks of hosting providers.
+      action: deny
+      when: sets.hosting.contains(asn.number)
+
+    - name: admin
+      description: The admin pages, from the office only.
+      action: deny
+      when: request.path.startsWith("/admin") && !sets.office.contains(client.ip)
+      response:
+        status: 404
+
+    - name: public-site
+      description: The public site, read only.
+      action: allow
+      when: request.host == "www.example.com" && request.method in ["GET", "HEAD"]
+
+upstream:
+  headers:
+    x-client-country: geo.country.code

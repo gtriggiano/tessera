@@ -1,0 +1,18 @@
+# Envoy with tessera next to it, from docs/examples/kubernetes/sidecar, in the
+# namespace edge, with the example databases in place of the MaxMind ones,
+# and the test upstream that Envoy sends the allowed requests to.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: edge
+resources:
+  - ../../../../docs/examples/kubernetes/sidecar
+  - ../upstream
+patches:
+  - path: geoip.yaml
+# A false account: the first download does not use it, and the updates
+# that do fail on the connection, before any authentication.
+secretGenerator:
+  - name: maxmind
+    literals:
+      - account-id=1
+      - license-key=example
