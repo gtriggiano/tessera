@@ -126,6 +126,18 @@ func TestServeCustomMetrics(t *testing.T) {
 		}
 	}
 
+	// On a failure before the shutdown, the series of hosts tell which
+	// decisions took its two series.
+	stopped := false
+	defer func() {
+		if t.Failed() && !stopped {
+			for series, v := range scrape(t, adminAddress) {
+				if strings.Contains(series, `metric="hosts"`) || strings.HasPrefix(series, "tessera_x_hosts_total") {
+					t.Logf("%s = %v", series, v)
+				}
+			}
+		}
+	}()
 	conn := dialGRPC(t, grpcAddress)
 	for _, r := range []struct {
 		host, path, client string
@@ -141,6 +153,13 @@ func TestServeCustomMetrics(t *testing.T) {
 		if got := checkRequest(t, conn, r.host, r.path, r.client, firefox); got != r.code {
 			t.Fatalf("%s%s: %v, want %v", r.host, r.path, got, r.code)
 		}
+		// The workers count decisions in any order: the hosts metric is
+		// full of the first two combinations only once they are counted.
+		if r.host == "shop.example.com" {
+			waitUntil(t, "the first two series of hosts", func() bool {
+				return scrape(t, adminAddress)[`tessera_custom_metric_series{metric="hosts"}`] == 2
+			})
+		}
 		// The first overflow is reported before the second happens.
 		if r.host == "api.example.com" && r.code == codes.OK {
 			h.waitFor("custom_metric_overflow")
@@ -155,9 +174,12 @@ func TestServeCustomMetrics(t *testing.T) {
 		`tessera_custom_metric_overflow_total{metric="hosts"}`:                                             2,
 		`tessera_custom_metric_errors_total{cause="client_ip_missing",expression="when",metric="denials"}`: 1,
 	}
+	// A worker counts the error of denials before the overflow of hosts, and
+	// a scrape reads denials first: wait for both.
 	waitUntil(t, "the custom metrics", func() bool {
 		metrics = scrape(t, adminAddress)
-		return metrics[`tessera_custom_metric_overflow_total{metric="hosts"}`]+metrics[`tessera_x_hosts_total{action="allow",host="www.example.com"}`]+metrics[`tessera_x_hosts_total{action="deny",host="shop.example.com"}`] == 5
+		return metrics[`tessera_custom_metric_overflow_total{metric="hosts"}`]+metrics[`tessera_x_hosts_total{action="allow",host="www.example.com"}`]+metrics[`tessera_x_hosts_total{action="deny",host="shop.example.com"}`] == 5 &&
+			metrics[`tessera_custom_metric_errors_total{cause="client_ip_missing",expression="when",metric="denials"}`] == 1
 	})
 	for series, v := range want {
 		if metrics[series] != v {
@@ -176,6 +198,7 @@ func TestServeCustomMetrics(t *testing.T) {
 	if workerGoroutines() == 0 {
 		t.Error("no worker is running")
 	}
+	stopped = true
 	if err := h.stop(); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
