@@ -110,6 +110,7 @@ var (
 	errFileLarge    = errors.New("the content is larger than 256 MiB")
 	errTooMany      = errors.New("more entries than max_entries")
 	errAreaValue    = errors.New("an area set has no values: it reads a GeoJSON document")
+	errParse        = errors.New("the content cannot be parsed")
 )
 
 // errUnknownType is the error of a type that tessera does not know.
@@ -287,7 +288,16 @@ func (e *ReadError) Unwrap() error { return e.err }
 // The content of an area set is a GeoJSON document instead, which
 // area.Read reads, with at most maxEntries polygons: an invalid document is
 // an *Error with its line, its column and its place in the structure.
-func Read(t Type, r io.Reader, maxEntries int) (*Set, error) {
+//
+// A panic while the content is read is an *Error of the whole content too:
+// the content is the operator's, but a failure of its reader must not stop
+// tessera, as enrichment.Parse does for a database.
+func Read(t Type, r io.Reader, maxEntries int) (s *Set, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			s, err = nil, &Error{Problem: errParse.Error()}
+		}
+	}()
 	return read(t, r, maxEntries, MaxFileBytes)
 }
 

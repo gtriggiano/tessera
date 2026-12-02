@@ -89,6 +89,10 @@ http_filters:
 
 tessera does not read the request body. Leave `with_request_body` unset, so that Envoy does not send it. With the body, a large request can exceed the [message size limit](../reference/grpc-api.md#limits) of the gRPC listener, and its call then fails without a decision.
 
+## Keep the limit on header size
+
+Envoy refuses a request whose headers exceed [`max_request_headers_kb`](https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto#envoy-v3-api-field-extensions-filters-network-http-connection-manager-v3-httpconnectionmanager-max-request-headers-kb) in the HTTP connection manager, 60 KiB by default. Keep the default, or a lower value. A condition that reads a header, such as with `matches`, does work that grows with the length of the header, up to the [cost limit](../reference/expressions.md#limits). A call larger than the [message size limit](../reference/grpc-api.md#limits) of the gRPC listener fails without a decision.
+
 ## Normalize the path
 
 tessera receives the path of a request as Envoy sends it, and does not decode or normalize it. Let Envoy normalize the path in the HTTP connection manager, as its [edge proxy best practices](https://www.envoyproxy.io/docs/envoy/v1.40.2/configuration/best_practices/edge) recommend. The path that tessera receives is then the path that Envoy routes and sends to the upstream:

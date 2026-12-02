@@ -298,15 +298,24 @@ func (c *Config) validateRule(env *expr.Env, i int, names map[string]int, used *
 	if r.Action == ActionDeny {
 		// The keys that the rule does not write come from
 		// policy.deny_response.
+		// They hold a substitution when those of policy.deny_response do.
 		d := c.Policy.DenyResponse
 		if !r.written.status {
 			r.Response.Status = d.Status
 		}
 		if !r.written.body {
 			r.Response.Body = d.Body
+			if c.tainted["policy.deny_response.body"] {
+				c.tainted[path+".response.body"] = true
+			}
 		}
 		if !r.written.headers {
 			r.Response.Headers = d.Headers
+			for name := range d.Headers {
+				if c.tainted[childPath("policy.deny_response.headers", name)] {
+					c.tainted[childPath(path+".response.headers", name)] = true
+				}
+			}
 		}
 	}
 	if cond.Always() && r.Mode == ModeEnforce && i < len(c.Policy.Rules)-1 {

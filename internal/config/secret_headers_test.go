@@ -77,19 +77,20 @@ func TestInvalidSecretHeaders(t *testing.T) {
 	}
 }
 
-// A decision field cannot read a secret header, built in or configured, in
-// any spelling; an upstream header can.
+// A decision field cannot read a secret header, built in or configured,
+// named in secret_headers in any case; an upstream header can. A header name
+// in an expression is in lowercase.
 func TestDecisionFieldsAndSecretHeaders(t *testing.T) {
 	const head = "policy: {default_action: deny}\nsecret_headers: [X-Api-Key, token]\nlog:\n  decision_fields:\n"
 	const message = "a decision field cannot read a secret header"
 	for _, tc := range []struct{ field, want string }{
 		{`    a: request.headers["x-api-key"]`, "log.decision_fields (line 5, column 8): " + message},
-		{`    a: request.headers["X-API-KEY"]`, "log.decision_fields (line 5, column 8): " + message},
+		{`    a: request.headers["X-API-KEY"]`, "log.decision_fields (line 5, column 24): a header name must be in lowercase, such as user-agent"},
 		{`    a: request.headers.token`, "log.decision_fields (line 5, column 8): " + message},
-		{`    a: request.headers.Token`, "log.decision_fields (line 5, column 8): " + message},
+		{`    a: request.headers.Token`, "log.decision_fields (line 5, column 8): a header name must be in lowercase, such as user-agent"},
 		{`    a: '"x-api-key" in request.headers ? "y" : "n"'`, "log.decision_fields (line 5, column 24): " + message},
 		{`    a: request.headers["proxy-authorization"]`, "log.decision_fields (line 5, column 8): " + message},
-		{`    a: request.host + request.headers["Proxy-Authorization"]`, "log.decision_fields (line 5, column 23): " + message},
+		{`    a: request.host + request.headers["proxy-authorization"]`, "log.decision_fields (line 5, column 23): " + message},
 		{`    a: request.headers["authorization"]`, "log.decision_fields (line 5, column 8): " + message},
 		{`    a: request.headers.cookie`, "log.decision_fields (line 5, column 8): " + message},
 	} {

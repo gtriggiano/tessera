@@ -29,7 +29,9 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/gtriggiano/tessera
-  SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/release.yml
+  # The identity that signs the attestations: this workflow, run on main or on
+  # a release tag (a recovery run). The same as in the documentation.
+  SIGNER_IDENTITY: '^https://github\.com/gtriggiano/tessera/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$'
 
 jobs:
   release-please:
@@ -226,11 +228,23 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GORELEASER_CURRENT_TAG: ${{ needs.prepare.outputs.tag }}
         run: goreleaser release --clean
+      # The digest of the image index that GoReleaser pushed, which the
+      # registry must serve for the version tag.
       - name: Read the image digest
         id: image
         run: |
           set -euo pipefail
-          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{ .Manifest.Digest }}')
+          digest=$(jq -r --arg name "$IMAGE:$VERSION" \
+            '.[] | select(.type == "Docker Image" and .name == $name) | .extra.Digest' dist/artifacts.json)
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::dist/artifacts.json does not give one digest for $IMAGE:$VERSION."
+            exit 1
+          fi
+          registry=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{ .Manifest.Digest }}')
+          if [ "$registry" != "$digest" ]; then
+            echo "::error::GoReleaser pushed $IMAGE:$VERSION with the digest $digest, but the registry serves $registry."
+            exit 1
+          fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Attest the archives
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -260,10 +274,11 @@ jobs:
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # This job runs npm packages: it cannot write to the repository. It hands
+    # the archive to publish, which checks the draft and attaches it.
     permissions:
-      contents: write # upload the archive to the draft release
+      contents: read
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
       # The version shown by the version selector and the banner.
       DOCS_VERSION: ${{ needs.prepare.outputs.version }}
@@ -299,15 +314,14 @@ jobs:
           } >> "$GITHUB_ENV"
       - run: make docs-build
       - run: make docs-check
-      - name: Upload the archive to the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          archive="tessera_${VERSION}_docs.tar.gz"
-          tar -C docs/.vitepress/dist -czf "$archive" .
-          gh release upload "$TAG" "$archive" --repo "$REPOSITORY" --clobber
+      - name: Write the archive
+        run: tar -C docs/.vitepress/dist -czf "tessera_${VERSION}_docs.tar.gz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-archive
+          path: tessera_${{ needs.prepare.outputs.version }}_docs.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   verify:
     name: Verify (${{ matrix.platform }})
@@ -355,7 +369,7 @@ jobs:
             -v "$PWD/docs/examples/minimal.yaml:/etc/tessera/config.yaml:ro" \
             "$image" config validate
       - name: Verify the image attestation
-        run: gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPOSITORY" --signer-workflow "$SIGNER_WORKFLOW"
+        run: gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPOSITORY" --cert-identity-regex "$SIGNER_IDENTITY"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: archives
@@ -368,7 +382,7 @@ jobs:
           cd dist
           archive="tessera_${VERSION}_linux_${ARCH}.tar.gz"
           sha256sum --check --ignore-missing "tessera_${VERSION}_checksums.txt"
-          gh attestation verify "$archive" --repo "$REPOSITORY" --signer-workflow "$SIGNER_WORKFLOW"
+          gh attestation verify "$archive" --repo "$REPOSITORY" --cert-identity-regex "$SIGNER_IDENTITY"
           tar -xzf "$archive" tessera
           out=$(./tessera version)
           echo "$out"
@@ -381,7 +395,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # publish the release
+      contents: write # attach the documentation archive, publish the release
       packages: write # move the floating image tags
     outputs:
       site: ${{ steps.docs.outputs.site }}
@@ -395,6 +409,42 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPOSITORY: ${{ github.repository }}
     steps:
+      # Before anything becomes public, the draft must hold exactly the files
+      # that verify checked and the documentation archive of docs-archive.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: verified
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-archive
+          path: verified
+      - name: Attach the documentation archive and check the draft
+        run: |
+          set -euo pipefail
+          checksums="tessera_${VERSION}_checksums.txt"
+          docs="tessera_${VERSION}_docs.tar.gz"
+          gh release upload "$TAG" "verified/$docs" --repo "$REPOSITORY" --clobber
+          gh release download "$TAG" --repo "$REPOSITORY" --dir draft
+          cd draft
+          # The files of the checksums file, the checksums file and the
+          # documentation archive, and nothing else.
+          expected=$({ awk '{ print $2 }' "../verified/$checksums"; echo "$checksums"; echo "$docs"; } | LC_ALL=C sort)
+          found=$(ls -A | LC_ALL=C sort)
+          if [ "$found" != "$expected" ]; then
+            echo "::error::The files of the draft release are not those of the build:"
+            diff <(echo "$expected") <(echo "$found") || true
+            exit 1
+          fi
+          if ! cmp "$checksums" "../verified/$checksums"; then
+            echo "::error::The checksums file of the draft release is not the one that verify checked."
+            exit 1
+          fi
+          sha256sum --check "$checksums"
+          if ! cmp "$docs" "../verified/$docs"; then
+            echo "::error::The documentation archive of the draft release is not the one that docs-archive built."
+            exit 1
+          fi
       # Nothing becomes public before the image: if the package is not public,
       # this job stops until it is made public.
       - name: Check that the image is public
@@ -467,7 +517,7 @@ jobs:
           curl -fLO https://github.com/$REPOSITORY/releases/download/$TAG/tessera_${VERSION}_checksums.txt
           sha256sum --check --ignore-missing tessera_${VERSION}_checksums.txt
           gh attestation verify tessera_${VERSION}_linux_amd64.tar.gz --repo $REPOSITORY \\
-            --signer-workflow $SIGNER_WORKFLOW
+            --cert-identity-regex '$SIGNER_IDENTITY'
           tar -xzf tessera_${VERSION}_linux_amd64.tar.gz tessera
           sudo install -m 0755 tessera /usr/local/bin/tessera
           tessera version

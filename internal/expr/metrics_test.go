@@ -101,8 +101,10 @@ func TestMetricExpressionReads(t *testing.T) {
 		read         restriction
 	}{
 		{`request.query`, 1, 1, readQuery},
-		{`request.headers["Authorization"]`, 1, 1, readSecret},
-		{`request.headers["X-API-KEY"]`, 1, 1, readSecret},
+		{`request.headers[":path"]`, 1, 1, readQuery},
+		{`request.headers["x-envoy-original-path"]`, 1, 1, readQuery},
+		{`request.headers["authorization"]`, 1, 1, readSecret},
+		{`request.headers["x-api-key"]`, 1, 1, readSecret},
 		{`request.headers[request.host]`, 1, 1, readHeaders},
 		{`[request][0].host`, 1, 2, readRequest},
 	} {

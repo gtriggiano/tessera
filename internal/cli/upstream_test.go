@@ -266,7 +266,7 @@ func TestConfigValidateSecretHeaders(t *testing.T) {
 	for _, tc := range []struct{ yaml, want string }{
 		{"secret_headers: [Proxy-Authorization]\npolicy: {default_action: deny}\n", "tessera: secret_headers[0] (line 1, column 18): this header is always secret\n"},
 		{"secret_headers:\n  - x-api-key\n  - \"x s3cr3t\"\npolicy: {default_action: deny}\n", "tessera: secret_headers[1] (line 3, column 5): expected a header name\n"},
-		{"secret_headers: [x-api-key]\nlog:\n  decision_fields:\n    key: request.headers[\"X-Api-Key\"]\npolicy: {default_action: deny}\n", "tessera: log.decision_fields (line 4, column 10): a decision field cannot read a secret header\n"},
+		{"secret_headers: [X-Api-Key]\nlog:\n  decision_fields:\n    key: request.headers[\"x-api-key\"]\npolicy: {default_action: deny}\n", "tessera: log.decision_fields (line 4, column 10): a decision field cannot read a secret header\n"},
 	} {
 		code, out, errOut := execute([]string{"config", "validate", "--config", writeConfig(t, tc.yaml)})
 		if code != 2 || out != "" || errOut != tc.want || strings.Contains(errOut, "s3cr3t") {

@@ -20,7 +20,9 @@ import (
 )
 
 // redacted replaces the values that eval never prints: those of the secret
-// headers, which the log events never write either.
+// headers, which the log events never write either, and the values of the
+// configuration that hold a ${...} substitution, which config print does
+// not print either.
 const redacted = "[REDACTED]"
 
 type evalFlags struct {
@@ -78,7 +80,7 @@ func evalCommand(lookup config.LookupEnv) *cobra.Command {
 			}
 			secretHeaders := append(slices.Clone(expr.AlwaysSecretHeaders), cfg.SecretHeaderNames()...)
 			x := e.Explain(r)
-			out := explain(cfg.Policy, r, x, secretHeaders, e.HeaderReadsSecrets)
+			out := explain(cfg, r, x, secretHeaders, e.HeaderReadsSecrets)
 			out.Metrics = customMetrics(e.Metrics(), e.EvalMetrics(&x.Decision))
 			var data []byte
 			if f.output == "json" {
@@ -344,25 +346,34 @@ type evalResponse struct {
 	Headers map[string]string `json:"headers"`
 }
 
-// explain renders x, the explanation of r with the policy p. The values of
-// secretHeaders, in lowercase, are redacted, and so are the upstream headers
-// for which secrets reports that their values can hold one of them.
-func explain(p config.Policy, r *request.Request, x engine.Explanation, secretHeaders []string, secrets func(header string) bool) evalOutput {
+// explain renders x, the explanation of r with the policy of cfg. The values
+// of secretHeaders, in lowercase, are redacted, and so are the upstream
+// headers for which secrets reports that their values can hold one of them.
+// So are the values of cfg that hold a ${...} substitution: a description, a
+// body or a header of a response, and an upstream header whose expression
+// holds one. The engine sends the header names in lowercase; the paths of
+// cfg name them as the file writes them.
+func explain(cfg *config.Config, r *request.Request, x engine.Explanation, secretHeaders []string, secrets func(header string) bool) evalOutput {
 	out := evalOutput{Attributes: []evalAttribute{}, Rules: []evalRule{}}
 	for _, name := range x.Attributes {
 		out.Attributes = append(out.Attributes, attributes(name, r, x.Input, secretHeaders)...)
 	}
 	slices.SortFunc(out.Attributes, func(a, b evalAttribute) int { return strings.Compare(a.Name, b.Name) })
 	out.Attributes = slices.CompactFunc(out.Attributes, func(a, b evalAttribute) bool { return a.Name == b.Name })
-	rules := map[string]config.Rule{}
-	for _, rule := range p.Rules {
-		rules[rule.Name] = rule
+	// The rules by name, and the path of each in the configuration.
+	rules, paths := map[string]config.Rule{}, map[string]string{}
+	for i, rule := range cfg.Policy.Rules {
+		rules[rule.Name], paths[rule.Name] = rule, fmt.Sprintf("policy.rules[%d]", i)
 	}
 	for _, o := range x.Outcomes {
 		rule := rules[o.Rule]
+		description := strings.Join(strings.Fields(rule.Description), " ")
+		if cfg.Substituted(paths[o.Rule] + ".description") {
+			description = redacted
+		}
 		out.Rules = append(out.Rules, evalRule{
 			Name:        o.Rule,
-			Description: strings.Join(strings.Fields(rule.Description), " "),
+			Description: description,
 			Action:      rule.Action,
 			Mode:        rule.Mode,
 			Result:      string(o.Result),
@@ -384,9 +395,21 @@ func explain(p config.Policy, r *request.Request, x engine.Explanation, secretHe
 		out.Decision.AuditRules = append(out.Decision.AuditRules, m.Rule)
 	}
 	if d.Response != nil {
+		// The response of the rule that decided, or policy.deny_response, and
+		// its headers as the configuration writes their names.
+		from, written := "policy.deny_response", cfg.Policy.DenyResponse.Headers
+		if path, ok := paths[d.Rule]; ok {
+			from, written = path+".response", rules[d.Rule].Response.Headers
+		}
 		resp := &evalResponse{Status: d.Response.Status, Body: d.Response.Body, Headers: map[string]string{}}
+		if cfg.Substituted(from + ".body") {
+			resp.Body = redacted
+		}
 		for _, h := range d.Response.Headers {
 			resp.Headers[h.Name] = h.Value
+			if cfg.Substituted(from + ".headers." + configuredName(written, h.Name)) {
+				resp.Headers[h.Name] = redacted
+			}
 		}
 		out.Decision.Response = resp
 	}
@@ -398,7 +421,7 @@ func explain(p config.Policy, r *request.Request, x engine.Explanation, secretHe
 			case h.Value == "":
 				shown.removed = true
 				up.Remove = append(up.Remove, h.Name)
-			case secrets(h.Name):
+			case secrets(h.Name) || cfg.Substituted("upstream.headers."+configuredName(cfg.Upstream.Headers, h.Name)):
 				shown.value, shown.redacted = redacted, true
 				up.Set[h.Name] = redacted
 			default:
@@ -409,6 +432,19 @@ func explain(p config.Policy, r *request.Request, x engine.Explanation, secretHe
 		out.Upstream = up
 	}
 	return out
+}
+
+// configuredName returns the key of m, a mapping of header names of the
+// configuration, that the engine sends as name, in lowercase: the key as the
+// configuration writes it, which names its path. Two keys that differ only
+// in case are a configuration error.
+func configuredName[V any](m map[string]V, name string) string {
+	for key := range m {
+		if strings.ToLower(key) == name {
+			return key
+		}
+	}
+	return name
 }
 
 // attributes returns the value of the attribute name, as an expression

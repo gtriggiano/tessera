@@ -366,6 +366,24 @@ func TestReadError(t *testing.T) {
 	}
 }
 
+// panickingReader panics when a parser reads it, as a bug of the parser
+// would.
+type panickingReader struct{}
+
+func (panickingReader) Read([]byte) (int, error) { panic("a parser bug") }
+
+// A panic while a set is read rejects the content, whatever the type: the
+// process goes on.
+func TestReadPanic(t *testing.T) {
+	for _, typ := range []Type{CIDR, ASN, String, Area} {
+		s, err := Read(typ, panickingReader{}, 10)
+		var invalid *Error
+		if s != nil || !errors.As(err, &invalid) || err.Error() != "the content cannot be parsed" {
+			t.Errorf("%s: %v, %v; want an *Error: the content cannot be parsed", typ, s, err)
+		}
+	}
+}
+
 func TestFromValues(t *testing.T) {
 	s, err := FromValues(CIDR, []string{"192.0.2.0/24", " 2001:db8::/32 "}, 10)
 	if err != nil || s.Entries() != 2 || !s.ContainsAddr(netip.MustParseAddr("2001:db8::1")) {

@@ -16,6 +16,7 @@ import (
 	"cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/cost"
 	"cel.dev/cel-go/common/functions"
+	"cel.dev/cel-go/common/overloads"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
 	"cel.dev/cel-go/interpreter"
@@ -125,6 +126,7 @@ func (l *library) envOptions() []cel.EnvOption {
 			setsValidator{},
 			networkValidator{lib: l},
 			regexValidator{},
+			headerCaseValidator{},
 			cel.ValidateHomogeneousAggregateLiterals(),
 			cel.ValidateComprehensionNestingLimit(1),
 		),
@@ -291,7 +293,8 @@ type restriction int
 const (
 	// readRequest: request otherwise than as the operand of an attribute.
 	readRequest restriction = iota
-	// readQuery: request.query, even in has().
+	// readQuery: request.query, even in has(), or a header that holds it
+	// too, of queryHeaders.
 	readQuery
 	// readSecret: a secret header, by its name in any case.
 	readSecret
@@ -340,22 +343,21 @@ func readsSecrets(a *ast.AST, secrets []string) bool {
 	return slices.ContainsFunc(restrictedReads(a, secrets), func(r restrictedRead) bool { return r.kind != readQuery })
 }
 
+// queryHeaders are the headers whose values hold the query of the request,
+// in lowercase: the pseudo-header :path, and x-envoy-original-path, the path
+// before Envoy rewrote it.
+var queryHeaders = []string{":path", "x-envoy-original-path"}
+
 // restrictedReads returns the reads of a that a decision field cannot make:
 // request otherwise than as the operand of an attribute, request.query, even
 // in has(), and request.headers otherwise than by a literal name, as an
 // index, a field or the right side of in, or by the name of a header of
-// secrets, the secret headers in lowercase, in any case.
+// queryHeaders, or by the name of a header of secrets, the secret headers in
+// lowercase, in any case.
 func restrictedReads(a *ast.AST, secrets []string) []restrictedRead {
 	var out []restrictedRead
 	report := func(e ast.Expr, kind restriction) {
 		out = append(out, restrictedRead{request: e, kind: kind})
-	}
-	literal := func(e ast.Expr) (string, bool) {
-		if e.Kind() != ast.LiteralKind {
-			return "", false
-		}
-		s, ok := e.AsLiteral().(types.String)
-		return string(s), ok
 	}
 	for _, e := range ast.MatchDescendants(ast.NavigateAST(a), func(e ast.NavigableExpr) bool {
 		return e.Kind() == ast.IdentKind && a.GetType(e.ID()).IsExactType(requestType)
@@ -376,30 +378,74 @@ func restrictedReads(a *ast.AST, secrets []string) []restrictedRead {
 		if sel.AsSelect().IsTestOnly() {
 			continue // has(request.headers) reads no header
 		}
-		// The read of the map: a header by a literal name, or nothing.
-		name, named := "", false
-		if read, ok := sel.Parent(); ok {
-			switch read.Kind() {
-			case ast.SelectKind:
-				name, named = read.AsSelect().FieldName(), true
-			case ast.CallKind:
-				call, args := read.AsCall(), read.AsCall().Args()
-				switch {
-				case call.FunctionName() == "_[_]" && len(args) == 2 && args[0].ID() == sel.ID():
-					name, named = literal(args[1])
-				case call.FunctionName() == "@in" && len(args) == 2 && args[1].ID() == sel.ID():
-					name, named = literal(args[0])
-				}
-			}
-		}
+		name, _, named := headerName(sel)
 		switch {
 		case !named:
 			report(e, readHeaders)
+		case slices.Contains(queryHeaders, strings.ToLower(name)):
+			report(e, readQuery)
 		case slices.Contains(secrets, strings.ToLower(name)):
 			report(e, readSecret)
 		}
 	}
 	return out
+}
+
+// headerName returns the name of the header that the parent of sel, the
+// selection request.headers, reads by a literal name: the field of
+// request.headers.name, in has() too, the key of request.headers["name"],
+// or the left side of "name" in request.headers; and where an issue about
+// the name is reported: the literal, or request for a field, whose position
+// cel-go does not keep in has(). named is false for any other read of the
+// map.
+func headerName(sel ast.NavigableExpr) (name string, at ast.Expr, named bool) {
+	read, ok := sel.Parent()
+	if !ok {
+		return "", nil, false
+	}
+	literal := func(e ast.Expr) (string, ast.Expr, bool) {
+		if e.Kind() != ast.LiteralKind {
+			return "", nil, false
+		}
+		s, ok := e.AsLiteral().(types.String)
+		return string(s), e, ok
+	}
+	switch read.Kind() {
+	case ast.SelectKind:
+		return read.AsSelect().FieldName(), sel.AsSelect().Operand(), true
+	case ast.CallKind:
+		call, args := read.AsCall(), read.AsCall().Args()
+		switch {
+		case call.FunctionName() == "_[_]" && len(args) == 2 && args[0].ID() == sel.ID():
+			return literal(args[1])
+		case call.FunctionName() == "@in" && len(args) == 2 && args[1].ID() == sel.ID():
+			return literal(args[0])
+		}
+	}
+	return "", nil, false
+}
+
+// errHeaderCase is the message of a header name that is not in lowercase.
+var errHeaderCase = errors.New("a header name must be in lowercase, such as user-agent")
+
+// headerCaseValidator reports each header that an expression reads by a
+// literal name with an ASCII uppercase letter (see headerName), from any
+// value of the type of request: request.headers holds the names with their
+// ASCII letters in lowercase, as Envoy sends them, so such a read never
+// finds its header.
+type headerCaseValidator struct{}
+
+func (headerCaseValidator) Name() string { return "tessera.validator.header_names" }
+
+func (headerCaseValidator) Validate(_ *cel.Env, _ cel.ValidatorConfig, a *ast.AST, iss *cel.Issues) {
+	for _, e := range ast.MatchDescendants(ast.NavigateAST(a), func(e ast.NavigableExpr) bool {
+		return e.Kind() == ast.SelectKind && e.AsSelect().FieldName() == "headers" && !e.AsSelect().IsTestOnly() &&
+			a.GetType(e.AsSelect().Operand().ID()).IsExactType(requestType)
+	}) {
+		if name, at, named := headerName(e); named && strings.ContainsFunc(name, func(r rune) bool { return r >= 'A' && r <= 'Z' }) {
+			iss.ReportErrorAtID(at.ID(), "%s", errHeaderCase)
+		}
+	}
 }
 
 // errDecisionRead is the message of a read of decision outside the
@@ -460,9 +506,14 @@ func (v networkValidator) Validate(_ *cel.Env, _ cel.ValidatorConfig, a *ast.AST
 	}
 }
 
-// regexValidator checks the regular expressions written as literals, the
-// patterns of matches, when the expression is compiled. Its message names
-// the problem, never the pattern.
+// errRegexLiteral is the message of a pattern of matches that is not a
+// string literal.
+var errRegexLiteral = errors.New("invalid regular expression: the pattern of matches must be a string literal")
+
+// regexValidator checks the patterns of matches when the expression is
+// compiled: each must be a string literal that holds a valid regular
+// expression. Its messages name the problem, never the pattern; a pattern
+// that is not a literal is reported at its leftmost position.
 type regexValidator struct{}
 
 func (regexValidator) Name() string { return "tessera.validator.matches" }
@@ -472,6 +523,7 @@ func (regexValidator) Validate(_ *cel.Env, _ cel.ValidatorConfig, a *ast.AST, is
 		args := call.AsCall().Args()
 		pattern := args[len(args)-1]
 		if pattern.Kind() != ast.LiteralKind {
+			iss.ReportErrorAtID(leftmost(pattern, a.SourceInfo()), "%s", errRegexLiteral)
 			continue
 		}
 		s, ok := pattern.AsLiteral().(types.String)
@@ -584,6 +636,83 @@ func (c *inCidrCall) contains(addr *ip) (out ref.Val) {
 // afterwards, or an error value when no frame can be made of it.
 func (c *inCidrCall) Eval(act interpreter.Activation) ref.Val {
 	return interpreter.EvalActivation(act, c.Exec)
+}
+
+// prepareMatches is an interpreter decorator: it makes each matches call
+// check its cost before its regular expression runs. cel-go charges a call
+// to the cost tracker after the call returns, so a regular expression over a
+// long text would run to its end before the cost limit stops the
+// evaluation. The decorator compiles the pattern, a literal, once, and puts
+// a matchesBudget in front of the text, the first argument: the call itself
+// is cel-go's, which charges it and runs the regular expression as before.
+// cel-go compiles the constant patterns again after the decorators of
+// tessera, with the same arguments, the budget included.
+func (l *library) prepareMatches(i interpreter.InterpretableV2) (interpreter.InterpretableV2, error) {
+	call, ok := i.(interpreter.InterpretableCall)
+	if !ok || call.OverloadID() != overloads.Matches && call.OverloadID() != overloads.MatchesString {
+		return i, nil
+	}
+	args := call.Args()
+	c, ok := args[1].(interpreter.InterpretableConst)
+	if !ok {
+		return nil, errRegexLiteral
+	}
+	pattern, ok := c.Value().(types.String)
+	if !ok {
+		return nil, errRegexLiteral
+	}
+	text := &matchesBudget{InterpretableV2: args[0], call: call, pattern: pattern, patternLength: utf8.RuneCountInString(string(pattern))}
+	budgeted := interpreter.NewCall(call.ID(), call.Function(), call.OverloadID(), []interpreter.InterpretableV2{text, c}, nil)
+	return interpreter.MatchesRegexOptimization.Factory(budgeted, string(pattern))
+}
+
+// matchesBudget evaluates the text of a matches call, then checks, before
+// the call runs, that the cost of the call fits in what is left of the cost
+// limit of the evaluation. The cost is the one that the cost tracker charges
+// for the call, with revision 1 of CEL's cost model: for s.matches(p), the
+// product of 0.1 by the characters of s plus one and of 0.25 by the
+// characters of p, rounded up, at least 1. When it does not fit, the budget
+// charges the call to the tracker, which stops the evaluation as it would
+// once the call returned: the outcome is the same, the regular expression
+// does not run. Otherwise the call runs and is charged as before.
+type matchesBudget struct {
+	interpreter.InterpretableV2
+	call interpreter.InterpretableCall
+	// pattern is the pattern, a constant, which costs nothing to evaluate,
+	// and patternLength its number of characters.
+	pattern       ref.Val
+	patternLength int
+}
+
+func (b *matchesBudget) Exec(frame *interpreter.ExecutionFrame) ref.Val {
+	text := b.InterpretableV2.Exec(frame)
+	if types.IsUnknownOrError(text) {
+		return text // matches is strict: the call returns it without a charge
+	}
+	costs := frame.CostTracker()
+	if costs == nil || costs.Limit == nil {
+		return text
+	}
+	// A bound of the cost from the length of the text in bytes, at least
+	// its number of characters, with a margin for the rounding: when the
+	// bound fits, so does the cost, which the tracker need not compute.
+	if s, ok := text.(types.String); ok {
+		bound := float64(len(s)+1) * cost.StringTraversalCostFactor * float64(b.patternLength) * cost.RegexStringLengthCostFactor
+		if bound < float64(*costs.Limit) && cost.SafeAdd(costs.ActualCost(), uint64(bound)+2) <= *costs.Limit {
+			return text
+		}
+	}
+	args := []ref.Val{text, b.pattern}
+	if cost.SafeAdd(costs.ActualCost(), costs.CostCall(b.call, args, types.False)) > *costs.Limit {
+		// The charge goes over the limit: the tracker stops the evaluation.
+		costs.EvalVarArgs(frame, b.call.ID(), b.call, args, types.False)
+	}
+	return text
+}
+
+// Eval evaluates the text as Exec does, as inCidrCall.Eval does.
+func (b *matchesBudget) Eval(act interpreter.Activation) ref.Val {
+	return interpreter.EvalActivation(act, b.Exec)
 }
 
 // prepareAreaContains is an interpreter decorator: it replaces each call of

@@ -203,7 +203,7 @@ ts=2026-11-22T10:20:00.125Z level=warn msg=set_load_failed set=partners set_type
 | --- | --- |
 | `set` | The name of the set. |
 | `set_type`, `set_source` | The type and the source of the set, as in [`set_loaded`](#set-loaded). |
-| `error` | The problem. Content that is invalid or exceeds a ceiling gives `line <n> of the file: <problem>`, such as `line 12 of the file: more entries than max_entries`, or `the content is larger than 256 MiB`; the GeoJSON document of an area set gives the column too, and the place of the problem in the document, such as `line 3, column 88 of the file: feature 3, polygon 1, ring 2: the ring is not closed: its last position differs from its first`. A file that cannot be read gives `the file does not exist`, `not a regular file`, `the file cannot be opened: permission denied`, `the file cannot be opened` or `the file cannot be read`. It never repeats the content of the file or its path. |
+| `error` | The problem. Content that is invalid or exceeds a ceiling gives `line <n> of the file: <problem>`, such as `line 12 of the file: more entries than max_entries`, or `the content is larger than 256 MiB`; the GeoJSON document of an area set gives the column too, and the place of the problem in the document, such as `line 3, column 88 of the file: feature 3, polygon 1, ring 2: the ring is not closed: its last position differs from its first`. A failure of tessera while it reads the content gives `the content cannot be parsed`. A file that cannot be read gives `the file does not exist`, `not a regular file`, `the file cannot be opened: permission denied`, `the file cannot be opened` or `the file cannot be read`. It never repeats the content of the file or its path. |
 
 ### `set_unavailable`
 

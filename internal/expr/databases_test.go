@@ -279,6 +279,37 @@ func TestDatabaseError(t *testing.T) {
 	}
 }
 
+// A record with more subdivisions than tessera reads, 16, makes the
+// condition that reads geo indeterminate, with the cause database_error.
+func TestTooManySubdivisions(t *testing.T) {
+	record := func(n int) map[string]any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = map[string]any{"iso_code": "62"}
+		}
+		return map[string]any{"country": map[string]any{"iso_code": "IT"}, "subdivisions": out}
+	}
+	// The first 16 records of the tree, which the read of the database
+	// decodes, have 16 subdivisions; then a record has 10000.
+	w := mmdbtest.New("GeoIP2-City", mmdbtest.BuildEpoch)
+	for i := range 16 {
+		if err := w.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 0, 2, byte(i)}), 32), record(16)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Insert(netip.MustParsePrefix("198.51.100.0/24"), record(10000)); err != nil {
+		t.Fatal(err)
+	}
+	store, env := testDatabases(t, loadDatabase(t, enrichment.Geo, w), loadDatabase(t, enrichment.ASN, mmdbtest.ASNDatabase()))
+	const text = `geo.country.code == "IT"`
+	if got, err := evalDB(t, env, store, text, "192.0.2.7"); !got || err != nil {
+		t.Errorf("16 subdivisions: %v, %v", got, err)
+	}
+	if _, err := evalDB(t, env, store, text, "198.51.100.7"); cause(err) != CauseDatabaseError {
+		t.Errorf("10000 subdivisions: %v, want cause database_error", err)
+	}
+}
+
 // A condition that does not read geo, or that decides before reading it,
 // looks nothing up: with a database whose every lookup fails, it succeeds.
 // The conditions of one Input that read geo look the address up once, in

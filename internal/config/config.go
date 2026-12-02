@@ -35,7 +35,8 @@ type Config struct {
 	// nodes maps the path of each key read from the file to its position.
 	nodes map[string]location
 	// tainted holds the paths of the values that contain a ${...}
-	// substitution.
+	// substitution, and those of the body and the headers of the response of
+	// a deny rule that takes such a value from policy.deny_response.
 	tainted map[string]bool
 	// keys holds the keys of each mapping of strings, of expressions or of
 	// named blocks, in the order of the file, by the path of the mapping.

@@ -516,7 +516,7 @@ The text output has three blocks, a fourth for the upstream headers, and a last 
 
 2. **The rules**, in order, up to the one that decides, on one line each: the outcome of the condition, then `-> allow` or `-> deny` for the rule that decides, or `(audit)` for a rule in `audit` mode, then the description. The outcome is `true`, `false`, or `indeterminate` followed by its cause: `client_ip_missing`, `expression`, `panic`, `set_unavailable` or `database_error`.
 3. **The decision**: its action, the rule that decided or `default`, and the reason (`rule`, `default`, or `error` followed by the cause), with `not enforced: policy.mode is audit` when [`policy.mode: audit`](./configuration.md#policy-mode) allows a denied request; for a denial, the status of the response.
-4. **The upstream headers**, for a request that Envoy sends on, when the configuration has some: each header, in the order of the names, with its value in double quotes, or `removed` when its expression gives an empty string, fails or gives a value that cannot be sent. The value of a header whose expression reads a secret header of the request, in any spelling, or reads the map `request.headers` otherwise than by a literal name, such as with `exists` or a key that is not a literal, is shown as `[REDACTED]`: Envoy receives the value, `tessera eval` does not print it.
+4. **The upstream headers**, for a request that Envoy sends on, when the configuration has some: each header, in the order of the names, with its value in double quotes, or `removed` when its expression gives an empty string, fails or gives a value that cannot be sent. The value of a header whose expression reads a secret header of the request, or reads the map `request.headers` otherwise than by a literal name, such as with `exists` or a key that is not a literal, is shown as `[REDACTED]`: Envoy receives the value, `tessera eval` does not print it.
 5. **The custom metrics**, when the configuration has some: each metric, in the order of the names, with one of:
    - the series that it counts the decision in, `tessera_x_<name>_total{<label>="<value>",...}`, with its labels in the order of their names, their values escaped as `/metrics` escapes them (a backslash as `\\`, a double quote as `\"` and a line feed as `\n`), and `-` for a label without a value. When some labels failed, two spaces, `failed: ` and each of them with its cause, `<label> (<cause>)`, follow, in the order of their names and separated by `, `;
    - the name followed by `not counted (when is false)` or `not counted (when is indeterminate: <cause>)`.
@@ -540,6 +540,12 @@ tessera eval --config rules.yaml \
 | `decision` | `action`, `enforced`, `rule`, `reason`; `error`, the cause, with the reason `error`; `audit_rules` and `indeterminate_rules`, absent when empty; `response`, for a denial: `status`, `body` and `headers`, by name. |
 | `upstream` | Only for a request that Envoy sends on, when the configuration has upstream headers: `set`, the headers that tessera sets, by name, with their values, redacted as in the text output, and `remove`, the names of the headers that it removes, in the order of the names. Either can be empty. |
 | `metrics` | Only for a configuration with custom metrics: one object for each metric, in the order of the names, with `name`, the exported name, and `counted`; with `counted: true`, `labels`, the values of the labels by name, and `errors`, the causes of the labels that failed, by name, absent when none did; otherwise `when`, `false` or `indeterminate`, and `cause` with `indeterminate`. |
+
+Both outputs show as `[REDACTED]` each value of the configuration that contains an [environment variable substitution](./configuration.md#environment-variables), as `tessera config print` does:
+
+- the description of a rule;
+- the body and each header of a response, those that a rule takes from `policy.deny_response` included;
+- the value of an upstream header whose expression contains a substitution.
 
 The text and the JSON output are meant for reading and for trying a policy. They are not part of the [public interface](./versioning.md#public-interface): a new release can change their fields and their form.
 

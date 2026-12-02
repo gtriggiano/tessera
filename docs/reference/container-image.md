@@ -70,10 +70,10 @@ The image of each release has a provenance attestation, signed by GitHub, that t
 
 ```sh
 gh attestation verify oci://ghcr.io/gtriggiano/tessera:{{VERSION}} --repo gtriggiano/tessera \
-  --signer-workflow gtriggiano/tessera/.github/workflows/release.yml
+  --cert-identity-regex '^https://github\.com/gtriggiano/tessera/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$'
 ```
 
-The command exits with a status other than 0 when the attestation does not match. Each image also carries an SPDX software bill of materials, attached by the build as an attestation in the registry. [Verify a release](../guide/installation.md#verify-a-release) checks the archives too.
+The command exits with a status other than 0 when the attestation does not match. Each image also carries an SPDX software bill of materials, attached by the build as an attestation in the registry. [Verify a release](../guide/installation.md#verify-a-release) explains `--cert-identity-regex` and checks the archives too.
 
 ## Updates
 

@@ -120,12 +120,12 @@ Every archive and every image has a provenance attestation, signed by GitHub. It
 
 ```sh
 gh attestation verify tessera_{{VERSION}}_linux_amd64.tar.gz --repo gtriggiano/tessera \
-  --signer-workflow gtriggiano/tessera/.github/workflows/release.yml
+  --cert-identity-regex '^https://github\.com/gtriggiano/tessera/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$'
 gh attestation verify oci://ghcr.io/gtriggiano/tessera:{{VERSION}} --repo gtriggiano/tessera \
-  --signer-workflow gtriggiano/tessera/.github/workflows/release.yml
+  --cert-identity-regex '^https://github\.com/gtriggiano/tessera/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$'
 ```
 
-Each command exits with a status other than 0 when the attestation does not match. `--signer-workflow` limits the check to the release workflow: without it, an attestation made by any workflow of the repository would pass.
+Each command exits with a status other than 0 when the attestation does not match. `--cert-identity-regex` accepts only an attestation made by the release workflow, run on the `main` branch or on a release tag. Without it, an attestation made by any workflow of the repository, on any branch, would pass. `--signer-workflow` is not enough: it checks the workflow file, but not the branch it ran on.
 
 Releases are immutable: once published, their tag and their files never change. GitHub attests each release as a whole, and each of its files:
 

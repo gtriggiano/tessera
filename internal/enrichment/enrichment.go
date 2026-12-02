@@ -306,10 +306,12 @@ type geoRecord struct {
 	Postal struct {
 		Code string `maxminddb:"code"`
 	} `maxminddb:"postal"`
+	// At most 16 subdivisions: the decoder rejects a longer list before it
+	// allocates one, and the lookup fails. A real record has one or two.
 	Subdivisions []struct {
 		ISOCode string      `maxminddb:"iso_code"`
 		Names   englishName `maxminddb:"names"`
-	} `maxminddb:"subdivisions"`
+	} `maxminddb:"subdivisions,maxsize:16"`
 }
 
 // asnRecord is what tessera decodes of a record of an asn database.

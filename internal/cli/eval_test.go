@@ -210,6 +210,68 @@ decision: allow (rule api, reason rule)
 	}
 }
 
+// eval prints no value of the configuration that holds a ${...}
+// substitution, as config print does: a description, the body and the
+// headers of a response, those that a rule takes from
+// policy.deny_response included, and an upstream header whose expression
+// holds one. The header names of the configuration can have any case; eval
+// shows them in lowercase, as Envoy receives them.
+func TestEvalRedactsSubstitutions(t *testing.T) {
+	const secret = "s3cr3t-value"
+	vars := map[string]string{"SECRET": secret}
+	const content = `policy:
+  default_action: deny
+  deny_response:
+    body: "Denied: ${SECRET}"
+    headers:
+      X-Reason: "${SECRET}"
+      x-plain: plain
+  rules:
+    - name: own
+      description: "Owned by ${SECRET}"
+      action: deny
+      when: request.path == "/own"
+      response:
+        body: "Gone: ${SECRET}"
+        headers:
+          X-Own: "${SECRET}"
+    - name: inherits
+      action: deny
+      when: request.path == "/inherits"
+upstream:
+  headers:
+    X-Token: '"${SECRET}"'
+    x-path: request.path
+`
+	cfg := writeConfig(t, content)
+	for _, tc := range []struct {
+		path, want string
+	}{
+		{"/own", `"rules":[{"name":"own","description":"[REDACTED]","action":"deny","mode":"enforce","result":"true"}],` +
+			`"decision":{"action":"deny","enforced":true,"rule":"own","reason":"rule","response":{"status":403,"body":"[REDACTED]","headers":{"x-own":"[REDACTED]"}}}`},
+		{"/inherits", `"decision":{"action":"deny","enforced":true,"rule":"inherits","reason":"rule","response":{"status":403,"body":"[REDACTED]","headers":{"x-plain":"plain","x-reason":"[REDACTED]"}}}`},
+		{"/other", `"decision":{"action":"deny","enforced":true,"rule":"default","reason":"default","response":{"status":403,"body":"[REDACTED]","headers":{"x-plain":"plain","x-reason":"[REDACTED]"}}}`},
+	} {
+		code, out, errOut := executeWithEnv([]string{"eval", "--config", cfg, "--path", tc.path, "--output", "json"}, vars)
+		if code != 0 || errOut != "" || !strings.Contains(out, tc.want) || strings.Contains(out, secret) {
+			t.Errorf("%s: code=%d stderr=%q stdout:\n%s\nwant it to contain:\n%s", tc.path, code, errOut, out, tc.want)
+		}
+	}
+	// An allowed request: the upstream headers, in the text and in JSON.
+	allow := writeConfig(t, strings.Replace(content, "  default_action: deny\n", "  default_action: allow\n", 1))
+	code, out, errOut := executeWithEnv([]string{"eval", "--config", allow, "--path", "/other"}, vars)
+	want := "decision: allow (rule default, reason default)\n\n" +
+		"x-path   \"/other\"\n" +
+		"x-token  [REDACTED]\n"
+	if code != 0 || errOut != "" || !strings.HasSuffix(out, want) || strings.Contains(out, secret) {
+		t.Errorf("allowed: code=%d stderr=%q stdout:\n%s\nwant it to end with:\n%s", code, errOut, out, want)
+	}
+	code, out, errOut = executeWithEnv([]string{"eval", "--config", allow, "--path", "/other", "--output", "json"}, vars)
+	if wantJSON := `"upstream":{"set":{"x-path":"/other","x-token":"[REDACTED]"},"remove":[]}`; code != 0 || errOut != "" || !strings.Contains(out, wantJSON) || strings.Contains(out, secret) {
+		t.Errorf("allowed, JSON: code=%d stderr=%q stdout:\n%s\nwant it to contain:\n%s", code, errOut, out, wantJSON)
+	}
+}
+
 func TestEvalErrors(t *testing.T) {
 	path := writeConfig(t, evalConfig)
 	for _, tc := range []struct {

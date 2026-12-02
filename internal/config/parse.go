@@ -557,6 +557,13 @@ func (c *Config) present(path string) bool {
 	return ok
 }
 
+// Substituted reports whether the value at path, such as
+// policy.rules[0].description or upstream.headers.x-tenant, contains a
+// ${...} substitution, as Redacted finds it. The body and the headers that a
+// deny rule takes from policy.deny_response contain one when those of
+// policy.deny_response do.
+func (c *Config) Substituted(path string) bool { return c.tainted[path] }
+
 // Redacted is the configuration as YAML, with every value that contains a
 // ${...} substitution replaced by [REDACTED], and every other ${ written as
 // $${, so that the output reads back to the same values. Durations are

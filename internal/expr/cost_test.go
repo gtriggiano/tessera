@@ -4,8 +4,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common/cost"
+	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
 	"cel.dev/cel-go/interpreter"
 
@@ -166,6 +169,143 @@ func TestCostLimitBoundary(t *testing.T) {
 			t.Errorf("%s, %d characters: no cost", tc.text, tc.n)
 		} else if got := *details.ActualCost(); got != CostLimit {
 			t.Errorf("%s, %d characters: cost %d, want %d", tc.text, tc.n, got, CostLimit)
+		}
+	}
+}
+
+// matchesCost is the cost of s.matches(p), for s of n characters and p of m,
+// in revision 1 of CEL's cost model, computed from the model rather than by
+// cel-go: 0.1 by n+1 times 0.25 by m, which the model multiplies into
+// (n+1)·m/40 and rounds up once, at least 1.
+func matchesCost(n, m int) uint64 {
+	return max(1, (uint64(n+1)*uint64(m)+39)/40)
+}
+
+// containsCost is the cost of s.contains(t), for s of n characters and t of
+// m, in the same model: 0.1 by n times 0.1 by m, so n·m/100, rounded up, at
+// least 1.
+func containsCost(n, m int) uint64 {
+	return max(1, (uint64(n)*uint64(m)+99)/100)
+}
+
+// unguarded builds the program of text as NewEnv does, without
+// prepareMatches: cel-go alone checks the cost of matches, after the call.
+func unguarded(t *testing.T, env *Env, text string) program {
+	t.Helper()
+	a, iss := env.cel.Compile(text)
+	if iss.Err() != nil {
+		t.Fatalf("Compile(%q): %v", text, iss.Err())
+	}
+	prg, err := env.cel.Program(a, cel.EvalOptions(cel.OptOptimize), cel.CostLimit(CostLimit), cel.CostTrackerOptions(costOptions()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return program{prg: prg, lib: env.lib}
+}
+
+// The cost of matches is checked before its regular expression runs, with
+// the outcome that cel-go gives after the call: at the largest text whose
+// cost fits in CostLimit, with and without the check, the condition
+// evaluates and costs what the model says; one character more, it is
+// indeterminate at the cost limit. The last condition reaches the limit
+// with the cost of contains before matches: matches alone would fit, but not
+// in what is left of the limit.
+func TestMatchesCostBoundary(t *testing.T) {
+	env := newEnv(t, Options{})
+	const pattern = "(?i)(sqlmap|nikto)" // 18 characters
+	m := len(pattern)
+	// Reading the header costs 3.
+	for _, tc := range []struct {
+		text string
+		cost func(n int) uint64
+	}{
+		{`request.headers["x-big"].matches("` + pattern + `")`, func(n int) uint64 { return 3 + matchesCost(n, m) }},
+		{`matches(request.headers["x-big"], "` + pattern + `")`, func(n int) uint64 { return 3 + matchesCost(n, m) }},
+		{`request.headers["x-big"].contains("needle") || request.headers["x-big"].matches("` + pattern + `")`, func(n int) uint64 {
+			return 3 + containsCost(n, 6) + 3 + matchesCost(n, m)
+		}},
+	} {
+		n := 0
+		for tc.cost(n+1) <= CostLimit {
+			n++
+		}
+		for _, v := range []struct {
+			name string
+			p    program
+		}{{"with the check", mustCompile(t, env, tc.text).program}, {"without the check", unguarded(t, env, tc.text)}} {
+			for _, size := range []int{n, n + 1} {
+				r := sampleRequest("")
+				r.Headers["x-big"] = "sqlmap" + strings.Repeat("a", size-len("sqlmap"))
+				in := NewInput(r, nil, nil, nil)
+				out, err := v.p.eval(in)
+				if size == n {
+					if err != nil || out != types.True {
+						t.Errorf("%s, %s, %d characters: %v, %v; want true", tc.text, v.name, size, out, err)
+					}
+					if _, details, _ := v.p.prg.Eval(NewInput(r, nil, nil, nil)); details.ActualCost() == nil || *details.ActualCost() != tc.cost(size) {
+						t.Errorf("%s, %s, %d characters: cost %v, want %d", tc.text, v.name, size, details.ActualCost(), tc.cost(size))
+					}
+					continue
+				}
+				if !errors.Is(err, ErrCostLimit) || cause(err) != CauseExpression {
+					t.Errorf("%s, %s, %d characters: %v; want the cost limit", tc.text, v.name, size, err)
+				}
+			}
+		}
+	}
+}
+
+// Past the cost limit, the regular expression of matches does not run: this
+// one takes seconds over a text of 2 MiB, and the evaluation stops at once,
+// when the call alone costs more than the limit, and when it costs less but
+// more than what is left of it. The second case evaluates with a cost
+// tracker of a larger limit, which already holds the cost of the same call
+// once. The deadline is a hundred times what the stop takes under the race
+// detector, and several times shorter than the regular expression on a fast
+// machine without it.
+func TestMatchesStopsBeforeTheRegularExpression(t *testing.T) {
+	const pattern = `[\pL\pN]{500}#`
+	c := mustCompile(t, newEnv(t, Options{}), `request.headers["x-big"].matches("`+strings.ReplaceAll(pattern, `\`, `\\`)+`")`)
+	r := sampleRequest("")
+	r.Headers["x-big"] = strings.Repeat("a", 2<<20)
+	callCost := matchesCost(len(r.Headers["x-big"]), len(pattern))
+	for _, tc := range []struct {
+		name  string
+		limit uint64 // 0: the limit of the program, CostLimit
+	}{
+		{"the call costs more than the limit", 0},
+		{"the call costs more than what is left", 2 * callCost},
+	} {
+		in := NewInput(r, nil, nil, nil)
+		frame, err := interpreter.NewExecutionFrame(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.limit > 0 {
+			tracker, err := interpreter.NewCostTracker(nil, cost.TrackerLimit(tc.limit), cost.ModelVersion(1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := interpreter.NewCall(0, "matches", "matches_string", nil, nil)
+			tracker.EvalVarArgs(nil, 0, call, []ref.Val{types.String(r.Headers["x-big"]), types.String(pattern)}, types.False)
+			if tracker.ActualCost() != callCost {
+				t.Fatalf("%s: the tracker holds %d, want %d", tc.name, tracker.ActualCost(), callCost)
+			}
+			frame.SetCostTracker(tracker)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := c.prg.Eval(frame)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			frame.Close()
+			if err == nil || !errors.Is(c.classify(err, in), ErrCostLimit) {
+				t.Errorf("%s: %v; want the cost limit", tc.name, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: the regular expression ran past the cost limit", tc.name)
 		}
 	}
 }

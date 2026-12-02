@@ -569,3 +569,35 @@ func BenchmarkDecisionLatencyParallel(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkDecisionLongHeader times a decision by the rule against scanners
+// of the guides on a long user-agent header: of 8 KiB, whose regular
+// expression runs within the cost limit, and of 58 KiB, about the largest
+// that Envoy lets through by default, whose cost exceeds the limit: the
+// evaluation stops before the regular expression runs, and the rule denies
+// with the reason error.
+func BenchmarkDecisionLongHeader(b *testing.B) {
+	e := newEngine(b, Policy{DefaultAction: Allow, Rules: []Rule{
+		{Name: "scanners", When: `"user-agent" in request.headers && request.headers["user-agent"].matches("(?i)(sqlmap|nikto)")`, Action: Deny},
+	}}, Options{})
+	for _, c := range []struct {
+		name   string
+		size   int
+		reason Reason
+	}{
+		{"8KiB", 8 << 10, ReasonDefault},
+		{"58KiB", 58 << 10, ReasonError},
+	} {
+		r := req("192.0.2.10")
+		r.Headers["user-agent"] = strings.Repeat("a", c.size)
+		if d := e.Decide(r); d.Reason != c.reason {
+			b.Fatalf("%s: %+v, want the reason %s", c.name, d, c.reason)
+		}
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				e.Decide(r)
+			}
+		})
+	}
+}

@@ -121,8 +121,9 @@ func TestStringCompileErrors(t *testing.T) {
 }
 
 // A decision field cannot read what tessera never logs: the query, the
-// secret headers, in any spelling, and the map of the
-// headers otherwise than by a literal name. An upstream header can.
+// headers that hold it too, :path and x-envoy-original-path, the secret
+// headers, named in secret_headers in any case, and the map of the headers
+// otherwise than by a literal name. An upstream header can.
 func TestDecisionFieldReads(t *testing.T) {
 	env := newEnv(t, Options{SecretHeaders: []string{"X-Api-Key", "token"}})
 	for _, tc := range []struct {
@@ -133,22 +134,21 @@ func TestDecisionFieldReads(t *testing.T) {
 		{`request.query`, 1, 1, readQuery.message(fieldSubject)},
 		{`has(request.query) ? "y" : "n"`, 1, 5, readQuery.message(fieldSubject)},
 		{`request.path + "?" + request.query`, 1, 22, readQuery.message(fieldSubject)},
+		{`request.headers[":path"]`, 1, 1, readQuery.message(fieldSubject)},
+		{`":path" in request.headers ? "y" : "n"`, 1, 12, readQuery.message(fieldSubject)},
+		{`request.headers["x-envoy-original-path"]`, 1, 1, readQuery.message(fieldSubject)},
+		{`"x-envoy-original-path" in request.headers ? "y" : "n"`, 1, 28, readQuery.message(fieldSubject)},
 		{`request.headers["authorization"]`, 1, 1, readSecret.message(fieldSubject)},
-		{`request.headers["Authorization"]`, 1, 1, readSecret.message(fieldSubject)},
 		{`request.headers['cookie']`, 1, 1, readSecret.message(fieldSubject)},
 		{`request.headers.authorization`, 1, 1, readSecret.message(fieldSubject)},
 		{`request.headers.cookie`, 1, 1, readSecret.message(fieldSubject)},
-		{`request.headers.Cookie`, 1, 1, readSecret.message(fieldSubject)},
 		{`request.headers["proxy-authorization"]`, 1, 1, readSecret.message(fieldSubject)},
-		{`request.headers["Proxy-Authorization"]`, 1, 1, readSecret.message(fieldSubject)},
 		{`"proxy-authorization" in request.headers ? "y" : "n"`, 1, 26, readSecret.message(fieldSubject)},
 		{`request.headers["x-api-key"]`, 1, 1, readSecret.message(fieldSubject)},
-		{`request.headers["X-API-KEY"]`, 1, 1, readSecret.message(fieldSubject)},
 		{`"x-api-key" in request.headers ? "y" : "n"`, 1, 16, readSecret.message(fieldSubject)},
 		{`request.headers.token`, 1, 1, readSecret.message(fieldSubject)},
-		{`has(request.headers.Token) ? "y" : "n"`, 1, 5, readSecret.message(fieldSubject)},
+		{`has(request.headers.token) ? "y" : "n"`, 1, 5, readSecret.message(fieldSubject)},
 		{`"cookie" in request.headers ? "y" : "n"`, 1, 13, readSecret.message(fieldSubject)},
-		{`"COOKIE" in request.headers ? "y" : "n"`, 1, 13, readSecret.message(fieldSubject)},
 		{`has(request.headers.authorization) ? "y" : "n"`, 1, 5, readSecret.message(fieldSubject)},
 		{"request.host +\n  request.headers.cookie", 2, 3, readSecret.message(fieldSubject)},
 		{`request.headers.exists(k, k == "x-tag") ? "y" : "n"`, 1, 1, readHeaders.message(fieldSubject)},
@@ -255,18 +255,20 @@ func TestConcurrentStringEvaluations(t *testing.T) {
 }
 
 // An upstream header whose value can hold the value of authorization or
-// cookie is known when it is compiled: it names one of them, in any
-// spelling, or reads the map of the headers otherwise than by a literal
-// name. The query is not a secret here.
+// cookie is known when it is compiled: it names one of them, or a header of
+// secret_headers, named there in any case, or reads the map of the headers
+// otherwise than by a literal name. The query is not a secret here, nor
+// :path.
 func TestStringExpressionSecrets(t *testing.T) {
 	env := newEnv(t, Options{SecretHeaders: []string{"X-Api-Key"}})
 	for text, want := range map[string]bool{
 		`request.headers["proxy-authorization"]`:                     true,
 		`request.headers["x-api-key"]`:                               true,
-		`"X-API-KEY" in request.headers ? "y" : "n"`:                 true,
+		`"x-api-key" in request.headers ? "y" : "n"`:                 true,
 		`request.headers["x-api-key-id"]`:                            false,
 		`request.headers["authorization"]`:                           true,
-		`request.headers["Authorization"]`:                           true,
+		`request.headers[":path"]`:                                   false,
+		`request.headers["x-envoy-original-path"]`:                   false,
 		`request.headers.cookie`:                                     true,
 		`"cookie" in request.headers ? "y" : "n"`:                    true,
 		`has(request.headers.authorization) ? "y" : "n"`:             true,
@@ -290,5 +292,42 @@ func TestStringExpressionSecrets(t *testing.T) {
 	field, err := env.CompileDecisionField(`request.headers["user-agent"]`)
 	if err != nil || field.ReadsSecrets() {
 		t.Errorf("decision field: %v, %v", err, field)
+	}
+}
+
+// A header name written with an uppercase letter is an error in every kind
+// of expression: request.headers holds the names in lowercase, so the read
+// would never find its header.
+func TestHeaderNameCase(t *testing.T) {
+	_, env := metricEnv(t)
+	for kind, compile := range map[string]func(string) error{
+		"upstream header": func(s string) error { _, err := env.CompileString(s); return err },
+		"decision field":  func(s string) error { _, err := env.CompileDecisionField(s); return err },
+		"metric label":    func(s string) error { _, err := env.CompileMetricLabel(s); return err },
+	} {
+		for _, tc := range []struct {
+			text         string
+			line, column int
+		}{
+			{`request.headers["X-Tag"]`, 1, 17},
+			{`request.headers.Tag`, 1, 1},
+			{`has(request.headers.Tag) ? "y" : "n"`, 1, 5},
+			{`"X-Tag" in request.headers ? "y" : "n"`, 1, 1},
+		} {
+			err := compile(tc.text)
+			var ce *CompileError
+			if !errors.As(err, &ce) || len(ce.Issues) == 0 {
+				t.Errorf("%s %q: %v, want a *CompileError", kind, tc.text, err)
+				continue
+			}
+			if is := ce.Issues[0]; is.Line != tc.line || is.Column != tc.column || is.Message != errHeaderCase.Error() {
+				t.Errorf("%s %q: %+v, want line %d, column %d: %s", kind, tc.text, is, tc.line, tc.column, errHeaderCase)
+			}
+		}
+		// Only ASCII letters are lowered, by Envoy and by tessera: É is not
+		// an uppercase letter here.
+		if err := compile(`request.headers["x-tag"] + request.headers.accept + request.headers["x-É"]`); err != nil {
+			t.Errorf("%s in lowercase: %v", kind, err)
+		}
 	}
 }

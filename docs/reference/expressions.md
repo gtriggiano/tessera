@@ -47,16 +47,16 @@ The value of a decision field is an expression whose result is a string, as for 
 
 A decision field is written to the logs, so it cannot read what tessera never logs (see [What is never logged](./logs.md#what-is-never-logged)):
 
-- the query;
-- a [secret header](./configuration.md#secret-headers), in any spelling and case;
+- the query, also through the headers that hold it: the `:path` pseudo-header, and `x-envoy-original-path`, which Envoy adds when a route rewrites the path;
+- a [secret header](./configuration.md#secret-headers);
 - the map `request.headers` otherwise than by a literal name, which leaves every other header unread.
 
 Each such read is a configuration error at the position of `request`:
 
 | Expression | Error |
 | --- | --- |
-| `request.query`, `has(request.query)` | `a decision field cannot read request.query` |
-| `request.headers["authorization"]`, `request.headers.Cookie`, `"proxy-authorization" in request.headers`, and the same for a header of `secret_headers` | `a decision field cannot read a secret header` |
+| `request.query`, `has(request.query)`, `request.headers[":path"]`, `request.headers["x-envoy-original-path"]` | `a decision field cannot read request.query` |
+| `request.headers["authorization"]`, `request.headers.cookie`, `"proxy-authorization" in request.headers`, and the same for a header of `secret_headers` | `a decision field cannot read a secret header` |
 | `request.headers.exists(h, h.startsWith("x-"))`, `request.headers[request.host]`, `size(request.headers)` | `a decision field can read request.headers only by a literal name, such as request.headers["user-agent"]` |
 | `[request][0].host` | `a decision field can read request only through its attributes, such as request.host` |
 
@@ -78,7 +78,7 @@ The labels are published on the admin listener, so the expressions of a custom m
 
 | Expression | Error |
 | --- | --- |
-| `request.query`, `has(request.query)` | `a custom metric cannot read request.query` |
+| `request.query`, `has(request.query)`, `request.headers[":path"]`, `request.headers["x-envoy-original-path"]` | `a custom metric cannot read request.query` |
 | `request.headers["authorization"]`, and the same for the other secret headers | `a custom metric cannot read a secret header` |
 | `request.headers[request.host]`, `size(request.headers)` | `a custom metric can read request.headers only by a literal name, such as request.headers["user-agent"]` |
 | `[request][0].host` | `a custom metric can read request only through its attributes, such as request.host` |
@@ -105,7 +105,7 @@ They have the values of `action`, `enforced`, `rule` and `reason` in the [`decis
 | `request.path` | `string` | The path, up to the first `?`. |
 | `request.query` | `string` | What follows the first `?` of the path, without it; empty when there is none. |
 | `request.scheme` | `string` | The scheme, in lowercase: `http` or `https`. |
-| `request.headers` | `map(string, string)` | The headers, by name in lowercase. |
+| `request.headers` | `map(string, string)` | The headers, by name in lowercase. A header name that an expression writes as a literal is in lowercase too: `request.headers["User-Agent"]` is an error. |
 | `request.id` | `string` | The value of the `x-request-id` header, empty without it. |
 | `client.ip` | `tessera.IP` | The client address, read from the source that [`client_ip`](./configuration.md#client-ip) declares. Absent when that source gives no address. |
 | `sets.<name>` | `tessera.CIDRSet`, `tessera.ASNSet`, `tessera.StringSet` or `tessera.AreaSet` | The set `<name>` that [`sets`](./configuration.md#sets) declares, of the type of its values. It is used only as `sets.<name>.contains(value)`: see [Sets](#sets). |
@@ -153,7 +153,7 @@ The standard functions and macros of CEL are available, among them:
 | Function | Meaning |
 | --- | --- |
 | `s.startsWith(t)`, `s.endsWith(t)`, `s.contains(t)` | Prefix, suffix, substring. Case-sensitive. |
-| `s.matches(re)` | Whether the regular expression `re`, in [RE2 syntax](https://github.com/google/re2/wiki/Syntax), matches part of `s`: anchor it with `^` and `$` to match all of it. `(?i)` makes it case-insensitive. |
+| `s.matches(re)` | Whether the regular expression `re`, a string literal in [RE2 syntax](https://github.com/google/re2/wiki/Syntax), matches part of `s`: anchor it with `^` and `$` to match all of it. `(?i)` makes it case-insensitive. |
 | `size(x)` | The number of characters of a string, of items of a list, or of entries of a map. |
 | `x in list`, `k in map` | Whether a list holds `x`, whether a map has the key `k`. |
 | `has(x.f)` | Whether the field or map key `f` is set, without reading it. |
@@ -201,7 +201,7 @@ An enrichment is a group of attributes that tessera derives from the request: `g
 | `geo.continent` | `tessera.GeoContinent` | The continent: `continent`, with the two fields below. |
 | `geo.continent.code` | `string` | The code of the continent, `AF`, `AN`, `AS`, `EU`, `NA`, `OC` or `SA`: `continent.code`. |
 | `geo.continent.name` | `string` | The name of the continent in English, `Africa`, `Antarctica`, `Asia`, `Europe`, `North America`, `Oceania` or `South America`: `continent.names.en`. |
-| `geo.subdivisions` | `list(tessera.GeoSubdivision)` | The subdivisions of the country where the address is, all of them, in the order of `subdivisions` in the database: from the largest to the smallest, one or two in practice, such as the region of Lazio and the province of Rome. An empty list when the record has none. |
+| `geo.subdivisions` | `list(tessera.GeoSubdivision)` | The subdivisions of the country where the address is, in the order of `subdivisions` in the database: from the largest to the smallest, one or two in practice, such as the region of Lazio and the province of Rome. An empty list when the record has none. A record with more than 16 fails the read. |
 | `geo.subdivisions[i].code` | `string` | The code of the subdivision as the database has it, without the code of the country, such as `62` for Lazio, `RM` for Rome, `ENG` for England or `CA` for California: `iso_code`. |
 | `geo.subdivisions[i].name` | `string` | The name of the subdivision in English, such as `Lazio`: `names.en`. |
 | `geo.city` | `string` | The name of the city in English: `city.names.en`. |
@@ -298,7 +298,7 @@ A browser built on another keeps its own name: Edge is `Edge`, not `Chrome`, and
 
 tessera computes an enrichment only when an expression reads it, at the first read in a decision: it looks the client address up in the database of `geo` or `asn`, and analyzes the `user-agent` header for `ua`. A request that a rule decides before any rule reads an enrichment, and whose upstream headers, decision fields and custom metrics do not read it, computes nothing. The lookup reads the whole record once, and the analysis gives every attribute of `ua` at once: every later read in the same decision, by another field, another rule, an upstream header, a decision field or a custom metric, reuses them. Each decision reads the databases as they were when it started: a database that tessera replaces meanwhile changes nothing for it, its upstream headers, decision fields and custom metrics included. The records of recent headers stay in a cache that every decision shares, which [`enrichment.user_agent.cache_entries`](./configuration.md#enrichment-user-agent-cache-entries) describes.
 
-Without a client address, reading `geo` or `asn` fails, `geo.found`, `has(geo.location)` and `size(geo.subdivisions)` included, with the cause `client_ip_missing`: `!has(geo.location)` cannot let a `deny` rule open. A record that tessera cannot read, such as one whose fields have other types than in the schema, fails the read with the cause `database_error`: tessera never takes it for an address that the database does not have. Reading `ua` never fails for want of data; a failure inside tessera while it analyzes the header fails every read of `ua` in the decision, with the cause `panic`. See [Indeterminate conditions](#indeterminate-conditions).
+Without a client address, reading `geo` or `asn` fails, `geo.found`, `has(geo.location)` and `size(geo.subdivisions)` included, with the cause `client_ip_missing`: `!has(geo.location)` cannot let a `deny` rule open. A record that tessera cannot read, such as one whose fields have other types than in the schema or that has more than 16 subdivisions, fails the read with the cause `database_error`: tessera never takes it for an address that the database does not have. Reading `ua` never fails for want of data; a failure inside tessera while it analyzes the header fails every read of `ua` in the decision, with the cause `panic`. See [Indeterminate conditions](#indeterminate-conditions).
 
 ## Operators
 
@@ -361,6 +361,8 @@ An expression that does not compile stops `tessera config validate` and `tessera
 | `sets.ofice.contains(client.ip)` | `undefined field 'ofice'` |
 | `has(sets.office)` | `a set can be used only as the target of contains, as in sets.<name>.contains(value)` |
 | `request.path.matches("[a-")` | `invalid regular expression: missing closing ]` |
+| `request.path.matches(request.headers["x-pattern"])` | `invalid regular expression: the pattern of matches must be a string literal` |
+| `request.headers["User-Agent"]`, `request.headers.Accept`, `"X-Tag" in request.headers` | `a header name must be in lowercase, such as user-agent` |
 | `request.host == "x" &&` | `syntax error in the expression` |
 
 An error message never quotes a literal of the expression, such as a string that it compares.
@@ -384,4 +386,5 @@ An error message never quotes a literal of the expression, such as a string that
 | Nesting of macros | A macro over a list or a map (`all`, `exists`, `exists_one`, `map`, `filter`) cannot contain another, nor iterate over the result of another: `l.map(x, f(x)).filter(y, g(y))` is an error. |
 
 - **Cost.** tessera counts the cost of an evaluation with revision 1 of the CEL cost model. It gives each step of the evaluation a cost, larger for steps that read more data, such as a regular expression over a long header or a macro over many headers. `contains` on a set costs one unit, whatever the size of the set and of its argument. A condition made of comparisons and a few function calls stays far below the limit. An evaluation that exceeds the limit stops, and the condition is [indeterminate](#indeterminate-conditions).
-- **Regular expressions** are RE2, whose time grows linearly with the text. tessera compiles a pattern written as a literal when it reads the configuration, and an invalid one is an error.
+- **Cost of `matches`.** tessera checks the cost of `matches` before its regular expression runs. When that cost would take the evaluation over the limit, the evaluation stops before the regular expression runs, and the condition is indeterminate, as for any evaluation over the limit.
+- **Regular expressions** are RE2, whose time grows linearly with the text. The pattern of `matches` is a string literal, which tessera compiles when it reads the configuration. A pattern that is not a literal, or that is invalid, is an error.

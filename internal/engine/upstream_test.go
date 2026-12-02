@@ -267,7 +267,7 @@ func TestNewRejectsAnInvalidDecisionField(t *testing.T) {
 func TestHeaderReadsSecrets(t *testing.T) {
 	e := newEngine(t, Policy{DefaultAction: Allow, SecretHeaders: []string{"X-Api-Key"}, UpstreamHeaders: []NamedExpression{
 		{"X-Auth", `request.headers["authorization"]`},
-		{"x-session", `request.headers.Cookie`},
+		{"x-session", `request.headers.cookie`},
 		{"x-proxy", `request.headers["proxy-authorization"]`},
 		{"x-key", `request.headers["x-api-key"]`},
 		{"x-agent", `request.headers["user-agent"]`},

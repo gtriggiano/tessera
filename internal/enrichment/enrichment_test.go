@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +143,67 @@ func TestGeo(t *testing.T) {
 	}
 	if _, err := db.ASN(netip.MustParseAddr("192.0.2.7")); err == nil {
 		t.Error("an asn lookup in a geo database")
+	}
+}
+
+// tessera reads at most 16 subdivisions of a record: a longer list fails the
+// lookup, before the decoder allocates it, however long it is. Among the
+// first records of the tree, which Read decodes, it makes the database
+// invalid.
+func TestSubdivisionsCeiling(t *testing.T) {
+	subdivisions := func(n int) map[string]any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = map[string]any{"iso_code": "62"}
+		}
+		return map[string]any{"subdivisions": out}
+	}
+	// The first 16 records of the tree, which Read decodes, then the long
+	// lists.
+	w := mmdbtest.New("GeoIP2-City", 1)
+	for i := range 16 {
+		if err := w.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 0, 2, byte(i)}), 32), subdivisions(16)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, n := range []int{17, 10000} {
+		if err := w.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)}), 32), subdivisions(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := database(t, Geo, w)
+	if r, err := db.Geo(netip.MustParseAddr("192.0.2.0")); err != nil || len(r.Subdivisions) != 16 {
+		t.Errorf("16 subdivisions: %d, %v", len(r.Subdivisions), err)
+	}
+	for _, addr := range []string{"198.51.100.0", "198.51.100.1"} {
+		if r, err := db.Geo(netip.MustParseAddr(addr)); r.Found || !errors.Is(err, ErrLookup) {
+			t.Errorf("%s: %+v, %v; want ErrLookup", addr, r, err)
+		}
+	}
+	// Without the ceiling, the decoder would read the 10000 subdivisions,
+	// within its own limits, into 32 bytes each, and the lookup would copy
+	// them: about 660 KiB.
+	const lookups = 20
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range lookups {
+		_, _ = db.Geo(netip.MustParseAddr("198.51.100.1"))
+	}
+	runtime.ReadMemStats(&after)
+	if per := (after.TotalAlloc - before.TotalAlloc) / lookups; per > 16<<10 {
+		t.Errorf("a lookup of 10000 subdivisions allocates %d bytes, want at most 16 KiB", per)
+	}
+
+	first := mmdbtest.New("GeoIP2-City", 1)
+	if err := first.Insert(netip.MustParsePrefix("192.0.2.0/24"), subdivisions(17)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := first.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(Geo, bytes.NewReader(data), int64(len(data))); !errors.Is(err, ErrInvalid) {
+		t.Errorf("17 subdivisions in the first record: %v, want ErrInvalid", err)
 	}
 }
 

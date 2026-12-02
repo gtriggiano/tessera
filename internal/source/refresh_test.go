@@ -1,9 +1,11 @@
 package source
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/netip"
 	"os"
@@ -441,6 +443,45 @@ func TestRefreshFailures(t *testing.T) {
 	o.wantEvents(t, want...)
 	if set.copy().Set != inUse {
 		t.Fatal("the restored file made a new copy")
+	}
+}
+
+// boomReader reads r, and panics when what it read holds "boom", as a bug of
+// a parser that reads it would.
+type boomReader struct{ r io.Reader }
+
+func (b boomReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if bytes.Contains(p[:n], []byte("boom")) {
+		panic("a parser bug")
+	}
+	return n, err
+}
+
+// A panic of the parser of a set rejects the file, at startup and in a
+// refresh, as invalid content does: the read fails, and a refresh keeps the
+// copy in use.
+func TestParserPanic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocked.txt")
+	parse := func(r io.Reader, _ int64) (*sets.Set, error) { return sets.Read(sets.CIDR, boomReader{r}, 2) }
+	writeFile(t, path, "198.51.100.0/24 # boom\n")
+	var invalid *Invalid
+	if _, _, err := Read(path, parse); !errors.As(err, &invalid) || Problem(invalid.Err) != "the content cannot be parsed" {
+		t.Fatalf("at startup: %v; want invalid content: the content cannot be parsed", err)
+	}
+	writeFile(t, path, "198.51.100.0/24\n")
+	set := newFileSet(t, path, 5*time.Millisecond, 0)
+	set.file.Parse = parse
+	inUse := set.copy().Set
+	o := &observer{}
+	set.start(t, o)
+	replaceFile(t, path, "203.0.113.0/24 # boom\n", 0o644)
+	o.waitEvents(t, "failed blocked: the content cannot be parsed")
+	if last := o.lastCheck(); last != Rejected {
+		t.Fatalf("last check %s, want %s", last, Rejected)
+	}
+	if e := set.copy(); e.Set != inUse || !e.Available {
+		t.Fatalf("the copy changed: %+v", e)
 	}
 }
 

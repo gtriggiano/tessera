@@ -8,11 +8,13 @@
 // An expression is compiled once, at startup, and type-checked: an unknown
 // attribute, a wrong type or a result of another type than the one expected
 // is a CompileError with a position. A decision field and the expressions of
-// a custom metric cannot read request.query, a secret header, nor
-// request.headers otherwise than by a literal name; only the expressions of a
-// custom metric read decision. Evaluating an expression reads memory only. An
-// evaluation that fails returns an *EvalError, whose Cause says why; && and
-// || absorb an error when their other operand decides, as CEL defines.
+// a custom metric cannot read request.query, nor a header that holds it too,
+// :path or x-envoy-original-path, a secret header, nor request.headers
+// otherwise than by a literal name; only the expressions of a custom metric
+// read decision. A header name written as a literal is in lowercase. Evaluating an
+// expression reads memory only. An evaluation that fails returns an
+// *EvalError, whose Cause says why; && and || absorb an error when their
+// other operand decides, as CEL defines.
 package expr
 
 import (
@@ -155,6 +157,7 @@ func NewEnv(opts Options) (*Env, error) {
 			cel.EvalOptions(cel.OptOptimize),
 			cel.CustomDecoratorV2(lib.prepareInCidr),
 			cel.CustomDecoratorV2(lib.prepareAreaContains),
+			cel.CustomDecoratorV2(lib.prepareMatches),
 			cel.CostLimit(CostLimit),
 			cel.CostTrackerOptions(costOptions()...),
 		},
@@ -163,7 +166,7 @@ func NewEnv(opts Options) (*Env, error) {
 
 // validatorMessages start the messages of the validators of the
 // environment, which hold no text of the expression.
-var validatorMessages = []string{"invalid network: ", errNetworkLiteral.Error(), "invalid regular expression: ", "comprehension exceeds nesting limit", errSetUse.Error(), "geo is not available: ", "asn is not available: ", errUserAgentMissing.Error(), "a decision field "}
+var validatorMessages = []string{"invalid network: ", errNetworkLiteral.Error(), "invalid regular expression: ", "comprehension exceeds nesting limit", errSetUse.Error(), "geo is not available: ", "asn is not available: ", errUserAgentMissing.Error(), "a decision field ", errHeaderCase.Error()}
 
 // SyntaxError is the message of an issue of the parser.
 const SyntaxError = "syntax error in the expression"
@@ -315,8 +318,9 @@ func (e *Env) CompileString(text string) (*StringExpr, error) {
 
 // CompileDecisionField compiles text, the expression of a decision field,
 // as CompileString does. A decision field is written in the log events, so
-// it cannot read what tessera never logs: request.query, a secret header, in
-// any spelling, nor request.headers otherwise than by a literal name, as in
+// it cannot read what tessera never logs: request.query, also through the
+// headers that hold it, :path and x-envoy-original-path, a secret header,
+// nor request.headers otherwise than by a literal name, as in
 // request.headers["user-agent"], request.headers.accept or "x-tag" in
 // request.headers. Each such read is an issue at the position of request.
 func (e *Env) CompileDecisionField(text string) (*StringExpr, error) {

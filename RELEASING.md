@@ -11,7 +11,7 @@ This is the runbook for maintainers. Contributors only need the [commit message 
   2. builds with [GoReleaser](https://goreleaser.com/) the archives for Linux and macOS on amd64 and arm64, the checksums, the SBOMs and the image `ghcr.io/gtriggiano/tessera:X.Y.Z` for linux/amd64 and linux/arm64, from the same binaries; in parallel it builds the documentation of this version;
   3. attests the provenance of the archives and of the image;
   4. runs the image and the archives on amd64 and arm64 runners;
-  5. moves the image tags `X.Y`, `X` and `latest` to the verified digest, adds an Install section to the notes and publishes the release, which becomes immutable;
+  5. attaches the documentation archive to the draft and checks that the draft holds exactly the files that were verified; then it moves the image tags `X.Y`, `X` and `latest` to the verified digest, adds an Install section to the notes and publishes the release, which becomes immutable;
   6. publishes the documentation site.
 
 Everything up to step 5 happens on a draft: a failed job can run again. After step 5 the tag and the assets never change; a defect is fixed with a new version.
@@ -77,10 +77,12 @@ Candidates do not go through release-please, so on `main` `CHANGELOG.md` and the
 | `build` or `Documentation archive` fails before the image is pushed | Re-run the failed jobs: the tag and the draft exist, GoReleaser reuses the draft and replaces the assets already uploaded. |
 | `build` fails after pushing `X.Y.Z` | Re-run the job: the version tag is pushed again (the digest can change) and attested again. This is the only case in which `X.Y.Z` moves; it is harmless because the version is not announced and `latest` and `X.Y` still point to the previous release. |
 | `build` stops because the tag does not point to the commit of the run | Run the Release workflow on the tag (see [Recovery run](#recovery-run-on-a-tag)). |
+| `build` stops because the registry serves another digest for `X.Y.Z` | Something pushed the version tag after GoReleaser. Find out what in the versions of the package on ghcr.io before anything else. Then re-run the job: the release is still a draft. |
 | `verify` fails: an artifact is broken | Do not publish and do not delete the tag: release-please finds the last release by its tag, and without it the next changelog would list every commit (the tag ruleset prevents it anyway). Leave the draft unpublished, delete the version `X.Y.Z` of the package on ghcr.io (no floating tag points to it), fix it with a `fix:` pull request and release the next patch. In that pull request, mark the `X.Y.Z` section of `CHANGELOG.md` as not published. |
 | `verify` fails on a release candidate | Leave the draft, fix it on `main`, run the next candidate. |
 | `publish` stops because the image is not public | Happens at the first release or release candidate: make the package public (Package settings → Change visibility → Public) and re-run the job. |
-| `publish` fails halfway | Re-run it: every step can run twice (the floating tags are rewritten, the Install section is added only once). |
+| `publish` stops because the files of the draft are not those of the build | Something changed the draft after `build`. Find out what before anything else, from the assets of the draft and the logs of the run, and delete the files that the build does not make. Then run the Release workflow on the tag (see [Recovery run](#recovery-run-on-a-tag)): it builds, verifies and checks the draft again. |
+| `publish` fails halfway | Re-run it: every step can run twice (the documentation archive is attached again, the floating tags are rewritten, the Install section is added only once). |
 | `Documentation site` fails | Run the Documentation workflow on `main` with **deploy** selected. The release stays valid. |
 | A defect is found after publishing | Never rewrite a tag or an asset: with immutable releases a tag name cannot be used again. Release a patch and, if useful, add a warning to the notes of the broken release (the text stays editable). |
 
@@ -113,9 +115,9 @@ gh release verify-asset vX.Y.Z tessera_X.Y.Z_linux_amd64.tar.gz --repo gtriggian
 
 # The provenance of an archive and of the image, built by the Release workflow
 gh attestation verify tessera_X.Y.Z_linux_amd64.tar.gz --repo gtriggiano/tessera \
-  --signer-workflow gtriggiano/tessera/.github/workflows/release.yml
+  --cert-identity-regex '^https://github\.com/gtriggiano/tessera/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$'
 gh attestation verify oci://ghcr.io/gtriggiano/tessera:X.Y.Z --repo gtriggiano/tessera \
-  --signer-workflow gtriggiano/tessera/.github/workflows/release.yml
+  --cert-identity-regex '^https://github\.com/gtriggiano/tessera/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)$'
 ```
 
-`--signer-workflow` limits the check to the Release workflow: without it, an attestation made by any workflow of the repository would pass.
+`--cert-identity-regex` accepts only an attestation made by the Release workflow, run on `main` or on a release tag: the refs that sign a release. The check is only as strong as the rulesets `main` and `release tags` (see [One-time repository setup](#one-time-repository-setup)): without them, anyone who can push to `main` or create a `v*` tag gets an attestation that passes. Turn them on before the first release. Without the flag, an attestation made by any workflow of the repository, on any branch, would pass; `--signer-workflow` checks the workflow file but not the branch. The `verify` job and the Install section of the notes use the same expression, `SIGNER_IDENTITY` in `release.yml`.
