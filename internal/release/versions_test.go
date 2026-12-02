@@ -23,6 +23,10 @@ import (
 // a page can name the version more than once on a line, as in a download URL,
 // and no release PR has to touch it.
 //
+// A skill for users, in skills/, is published as it is, at the site root,
+// which describes the latest release: it names no version, and sends the
+// agent to the documentation for the release.
+//
 // The files in docs/examples/, which pages include with <<<, are not
 // replaced. A Kubernetes example names the image of tessera literally, so
 // that the manifests of a release run that release, on a line that ends with
@@ -53,6 +57,10 @@ var (
 	// Any tag of the image: a floating tag such as latest, or a minor version,
 	// would not name the release a page documents.
 	imageTag = regexp.MustCompile(`ghcr\.io/gtriggiano/tessera:(\{\{VERSION\}\}|[0-9A-Za-z._$\{\}-]+)`)
+
+	// A run of numbers separated by dots: one of three numbers is a version,
+	// one of four an IPv4 address.
+	dottedNumbers = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)+`)
 
 	// A shell variable that stands for the version: readers get commands they
 	// can paste as they are.
@@ -139,6 +147,42 @@ func checkPageReferences(name, content string) (problems []string) {
 		for _, re := range references {
 			for _, m := range re.FindAllStringSubmatch(line, -1) {
 				problems = append(problems, fmt.Sprintf("%s: %q names a version: write %s", at, m[0], placeholder))
+			}
+		}
+	}
+	return problems
+}
+
+// checkSkillReferences returns the problems of a skill for users: the
+// placeholder, which the build does not replace in a skill, a literal version
+// in an image tag, a download URL or an asset name, any other image tag, a
+// VERSION shell variable, a release-please marker, and any version of three
+// numbers, of tessera or of another program, in the prose too.
+func checkSkillReferences(name, content string) (problems []string) {
+	for i, line := range strings.Split(content, "\n") {
+		at := fmt.Sprintf("%s:%d", name, i+1)
+		if strings.Contains(line, placeholder) {
+			problems = append(problems, fmt.Sprintf("%s: %s in a skill: the build publishes the skill as it is, write ghcr.io/gtriggiano/tessera:<version>", at, placeholder))
+		}
+		if strings.Contains(line, "x-release-please") {
+			problems = append(problems, at+": a release-please marker: a skill names no version")
+		}
+		if versionVariable.MatchString(line) {
+			problems = append(problems, at+": a VERSION shell variable: a skill names no version")
+		}
+		for _, m := range imageTag.FindAllStringSubmatch(line, -1) {
+			if m[1] != placeholder {
+				problems = append(problems, fmt.Sprintf("%s: image tag %q: a skill names no version, write ghcr.io/gtriggiano/tessera:<version>", at, m[1]))
+			}
+		}
+		for _, re := range references {
+			for _, m := range re.FindAllStringSubmatch(line, -1) {
+				problems = append(problems, fmt.Sprintf("%s: %q names a version: a skill describes the latest release", at, m[0]))
+			}
+		}
+		for _, n := range dottedNumbers.FindAllString(line, -1) {
+			if strings.Count(n, ".") == 2 {
+				problems = append(problems, fmt.Sprintf("%s: %q is a version: a skill describes the latest release, and sends the agent to the documentation for versions", at, n))
 			}
 		}
 	}
@@ -284,6 +328,30 @@ func TestCheckPageReferences(t *testing.T) {
 	}
 }
 
+func TestCheckSkillReferences(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		wantProblem   string // empty: no problem
+	}{
+		{name: "no references", content: "Deploy tessera.\n"},
+		{name: "version to fill in", content: "docker run --rm ghcr.io/gtriggiano/tessera:<version> config validate\n"},
+		{name: "image name without a tag", content: "The container image `ghcr.io/gtriggiano/tessera`.\n"},
+		{name: "addresses and two-part numbers", content: "Run `tessera eval --ip 192.0.2.10`, at 127.0.0.1:9001, on Kubernetes 1.29, with the X.Y tag.\n"},
+		{name: "version in the prose", content: "This skill describes tessera 9.9.9.\n", wantProblem: `"9.9.9" is a version`},
+		{name: "version of another program", content: "Run Envoy 1.40.2.\n", wantProblem: `"1.40.2" is a version`},
+		{name: "placeholder", content: "docker pull ghcr.io/gtriggiano/tessera:{{VERSION}}\n", wantProblem: "the build publishes the skill as it is"},
+		{name: "literal image tag", content: "docker pull ghcr.io/gtriggiano/tessera:0.2.0\n", wantProblem: "names a version"},
+		{name: "literal asset name", content: "tar -xzf tessera_0.2.0_linux_amd64.tar.gz\n", wantProblem: "names a version"},
+		{name: "floating image tag", content: "docker pull ghcr.io/gtriggiano/tessera:latest\n", wantProblem: `image tag "latest"`},
+		{name: "VERSION variable", content: "docker pull ghcr.io/gtriggiano/tessera:$VERSION\n", wantProblem: "VERSION shell variable"},
+		{name: "release-please marker", content: "image: ghcr.io/gtriggiano/tessera:0.2.0 # x-release-please-version\n", wantProblem: "release-please marker"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkProblems(t, checkSkillReferences("SKILL.md", tc.content), tc.wantProblem)
+		})
+	}
+}
+
 func checkProblems(t *testing.T, problems []string, want string) {
 	t.Helper()
 	if want == "" {
@@ -297,8 +365,8 @@ func checkProblems(t *testing.T, problems []string, want string) {
 	}
 }
 
-// TestRepositoryVersionReferences checks README.md, every page in docs/ and
-// every file in docs/examples/.
+// TestRepositoryVersionReferences checks README.md, every page in docs/,
+// every file in docs/examples/ and every skill in skills/.
 func TestRepositoryVersionReferences(t *testing.T) {
 	version := manifestVersion(t)
 	extraFiles := configuredExtraFiles(t)
@@ -370,6 +438,27 @@ func TestRepositoryVersionReferences(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	skills, err := filepath.Glob(filepath.Join(repoRoot, "skills", "*", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skills) == 0 {
+		t.Error("no skills/*/SKILL.md: the documentation build publishes at least one skill for users")
+	}
+	for _, path := range skills {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range checkSkillReferences(filepath.ToSlash(rel), string(data)) {
+			t.Error(p)
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         { text: 'Quickstart', link: '/guide/quickstart' },
         { text: 'Installation', link: '/guide/installation' },
         { text: 'Configuration examples', link: '/reference/examples' },
+        { text: 'Configure tessera with an AI agent', link: '/guide/ai-agents' },
       ],
     },
     {

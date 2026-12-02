@@ -10,6 +10,17 @@
 // version. A page with `llms: optional` in its frontmatter is listed in the
 // Optional section, which an agent can skip.
 //
+// The build of the site root also publishes the skills for users of tessera,
+// the folders of skills/ in the repository, for discovery by agents and by
+// tools such as `npx skills add <site URL>`:
+//
+//   .well-known/agent-skills/index.json        the list, with a digest per skill
+//   .well-known/agent-skills/<name>/SKILL.md   a copy of skills/<name>/SKILL.md
+//
+// The format is the Agent Skills discovery RFC, version 0.2.0
+// (github.com/cloudflare/agent-skills-discovery-rfc). An archived version
+// publishes none: the skill describes the latest release, at the site root.
+//
 // A twin is the page source with what only VitePress understands rewritten:
 // frontmatter removed, included files expanded, the version placeholder
 // replaced, containers turned into block quotes and code groups into labeled
@@ -18,7 +29,8 @@
 // (schema-path.ts). The build fails on a construct that this file cannot
 // rewrite.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, resolve } from 'node:path'
 import type { DefaultTheme, HeadConfig, SiteConfig, TransformContext } from 'vitepress'
 import { setReleaseVersion } from './release-version'
@@ -201,7 +213,41 @@ function describe(frontmatter: Frontmatter, markdown: string): string {
   return (text.length > 200 && sentence ? sentence[0] : text).replace(/[:.]$/, '')
 }
 
-export function writeLlmsFiles(siteConfig: SiteConfig, releaseVersion: string): void {
+const skillsIndex = '.well-known/agent-skills/index.json'
+
+// Copies each skill of skills/ into the build and writes their index. The URL
+// of a skill is relative to the index, so the files work under any base.
+export function writeAgentSkills(siteConfig: SiteConfig): void {
+  const source = resolve(siteConfig.srcDir, '..', 'skills')
+  const out = join(siteConfig.outDir, dirname(skillsIndex))
+  const skills = readdirSync(source, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(({ name }) => {
+      const file = `skills/${name}/SKILL.md`
+      // Hidden files, such as .DS_Store, are left out.
+      const others = readdirSync(join(source, name)).filter((other) => other !== 'SKILL.md' && !other.startsWith('.'))
+      // A skill with more files would have to be published as an archive.
+      if (others.length) fail(file, `the skill has other files (${others.join(', ')}): only a single SKILL.md is published`)
+      const content = readFileSync(join(source, name, 'SKILL.md'))
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(content.toString('utf8'))?.[1] ?? fail(file, 'no frontmatter')
+      const field = (key: string) => new RegExp(`^${key}: (.+)$`, 'm').exec(frontmatter)?.[1].trim() ?? fail(file, `no ${key} on one line`)
+      if (field('name') !== name) fail(file, 'the name differs from the directory')
+      mkdirSync(join(out, name), { recursive: true })
+      writeFileSync(join(out, name, 'SKILL.md'), content)
+      return {
+        name,
+        type: 'skill-md',
+        description: field('description'),
+        url: `${name}/SKILL.md`,
+        digest: `sha256:${createHash('sha256').update(content).digest('hex')}`,
+      }
+    })
+  if (!skills.length) fail('skills/', 'no skill to publish')
+  const index = { $schema: 'https://schemas.agentskills.io/discovery/0.2.0/schema.json', skills }
+  writeFileSync(join(siteConfig.outDir, skillsIndex), JSON.stringify(index, null, 2) + '\n')
+}
+
+export function writeLlmsFiles(siteConfig: SiteConfig, releaseVersion: string, siteRoot: string): void {
   const { srcDir, outDir, pages, site } = siteConfig
   const base = site.base
   const descriptions = new Map<string, string>()
@@ -247,7 +293,11 @@ export function writeLlmsFiles(siteConfig: SiteConfig, releaseVersion: string): 
     '',
     `> ${site.description} This is the documentation of tessera ${releaseVersion}.`,
     '',
-    'Every link below is a page of the documentation as Markdown.',
+    'Envoy asks tessera about each HTTP request through its `ext_authz` filter, and tessera allows or denies the request with ordered rules declared in one YAML file. tessera is a single binary, also published as a container image. Every link below is a page of the documentation as Markdown.',
+    '',
+    'To configure tessera for someone, start from a complete example, and look up each key in the configuration reference and each attribute in the expression language reference. Then check the result with the CLI: `tessera config validate` checks a configuration file and the files that it reads, and `tessera eval` shows how the policy decides a request that you describe, without Envoy.',
+    '',
+    `The skill \`deploy-tessera\` is that procedure for an agent, from the facts to gather to the checks to run: [index of the skills](${siteRoot}${skillsIndex}), in the Agent Skills discovery format.`,
     '',
     ...(overview.length ? ['## Overview', '', ...overview, ''] : []),
     ...sections,

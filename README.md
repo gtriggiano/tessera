@@ -121,6 +121,8 @@ From the office, with `--ip 203.0.113.7`, the same request reaches the last rule
 
 In production, `tessera serve` answers the `ext_authz` filter of Envoy. The [quickstart guide](https://gtriggiano.github.io/tessera/guide/quickstart.html) runs both with Docker Compose, the [installation guide](https://gtriggiano.github.io/tessera/guide/installation.html) covers the release binaries for Linux and macOS, and the [documentation](https://gtriggiano.github.io/tessera/) covers the rest.
 
+An AI coding agent can configure and deploy tessera with the [`deploy-tessera`](skills/deploy-tessera/SKILL.md) skill: install it with `npx skills add https://gtriggiano.github.io/tessera`. The site also publishes [`llms.txt`](https://gtriggiano.github.io/tessera/llms.txt) and a Markdown version of every page ([Configure tessera with an AI agent](https://gtriggiano.github.io/tessera/guide/ai-agents.html)).
+
 ## Development
 
 You need Go, at the version in [`go.mod`](go.mod), and on Linux and Windows a C compiler for the race detector. `make check` is the gate for every change: formatting, modules, `go vet`, the tests with the race detector, and the build. See [CONTRIBUTING.md](CONTRIBUTING.md) for the requirements, the checks, the documentation rules and the format of pull request titles, and [RELEASING.md](RELEASING.md) for the release process. Report a vulnerability as [SECURITY.md](SECURITY.md) describes.

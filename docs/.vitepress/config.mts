@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type HeadConfig } from 'vitepress'
-import { llmsHead, writeLlmsFiles } from './llms'
+import { llmsHead, writeAgentSkills, writeLlmsFiles } from './llms'
 import { mermaidFence } from './mermaid-fence'
 import { nav, sidebar } from './navigation'
 import { setReleaseVersion } from './release-version'
@@ -76,9 +76,13 @@ export default defineConfig({
       ? [["meta", { name: "robots", content: "noindex" }] as HeadConfig]
       : []),
   ],
-  // For AI agents (llms.ts): llms.txt and a Markdown twin of every page.
+  // For AI agents (llms.ts): llms.txt and a Markdown twin of every page, and at
+  // the site root the skills for users of tessera.
   transformHead: llmsHead,
-  buildEnd: (siteConfig) => writeLlmsFiles(siteConfig, releaseVersion),
+  buildEnd: (siteConfig) => {
+    writeLlmsFiles(siteConfig, releaseVersion, siteRoot)
+    if (!archived) writeAgentSkills(siteConfig)
+  },
   markdown: {
     config: (md) => {
       mermaidFence(md);

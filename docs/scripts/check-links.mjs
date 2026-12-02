@@ -5,7 +5,9 @@
 // #fragment must be an element id in the target page. Links to other origins
 // (http(s) to other hosts, mailto:) and bare "#" are ignored.
 // It also checks the addresses of the published site that are written out in
-// full in the Markdown version of the pages: each must be a file of the build.
+// full, in the Markdown version of the pages and in the skills for users
+// (skills/*/SKILL.md): each must be a file of the build, so that renaming a
+// page cannot break the skill.
 // And it fails on a built file that shows a marker of release-please, which
 // the build removes from the files that pages include (schema-path.ts).
 // Run it after `vitepress build`, with the same DOCS_BASE. Node built-ins only.
@@ -21,6 +23,9 @@ const dist = fileURLToPath(new URL('../.vitepress/dist/', import.meta.url))
 const origin = 'http://docs.invalid'
 // The root of the published site, which describes the latest release.
 const site = 'https://gtriggiano.github.io/tessera/'
+const skills = fileURLToPath(new URL('../../skills/', import.meta.url))
+// An archived version (see .vitepress/config.mts) does not publish the skills.
+const archived = base !== (process.env.DOCS_SITE_ROOT ?? base)
 
 if (!base.startsWith('/') || !base.endsWith('/')) {
   console.error(`check-links: DOCS_BASE must start and end with / (got ${base})`)
@@ -121,12 +126,25 @@ for (const [page, { hrefs }] of pages) {
 }
 
 // Addresses of the site written in full. One that continues with a placeholder
-// (v<major>.<minor>/) or names a version folder is not a file of this build.
+// (v<major>.<minor>/) or names a version folder is not a file of this build. A
+// skill describes the latest release, at the site root: it names no version
+// folder.
 const siteRE = new RegExp(site.replace(/[.]/g, '\\.') + "[^\\s\"'`()<>\\[\\]]*(<)?", 'g')
-for (const name of [...files].filter((f) => f.endsWith('.md'))) {
-  for (const [text, placeholder] of readFileSync(join(dist, name), 'utf8').matchAll(siteRE)) {
+const sources = [...files].filter((f) => f.endsWith('.md')).map((f) => [f, join(dist, f)])
+if (existsSync(skills)) {
+  for (const name of readdirSync(skills)) sources.push([`skills/${name}/SKILL.md`, join(skills, name, 'SKILL.md')])
+}
+for (const [name, file] of sources) {
+  if (!existsSync(file)) continue
+  for (const [text, placeholder] of readFileSync(file, 'utf8').matchAll(siteRE)) {
     let target = decodePercent(text.slice(site.length).replace(/[#?].*$/, '').replace(/[.,;:]+$/, ''))
-    if (placeholder || /^(v[0-9]+\.[0-9]+|next)\//.test(target)) continue
+    const versionFolder = /^(v[0-9]+\.[0-9]+|next)\//.test(target)
+    if (versionFolder && name.startsWith('skills/')) {
+      failures.push(`${name}: ${text} -> a version folder: a skill links the site root, which describes the latest release`)
+      continue
+    }
+    if (placeholder || versionFolder) continue
+    if (archived && target.startsWith('.well-known/')) continue
     if (target === '' || target.endsWith('/')) target += 'index.html'
     checked++
     if (!files.has(target)) failures.push(`${name}: ${text} -> no file ${target} in the build`)
