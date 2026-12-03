@@ -79,6 +79,9 @@ func TestAnalyze(t *testing.T) {
 		{"Googlebot-Image/1.0", bot(t, "Googlebot Image", "Googlebot-Image")},
 		{claudeBot, bot(t, "Claude Bot", "[cC]laude[bB]ot")},
 		{curl, bot(t, "curl", "^curl")},
+		// The pattern replaced the literal Expanse of an earlier list, and a
+		// header without Expanse matches it too, with the name of the table.
+		{"Hello from Palo Alto Networks, find out more about our scans in https://docs-cortex.paloaltonetworks.com/r/1/Cortex-Xpanse/Scanning-activity", bot(t, "Cortex Xpanse", "[Xx]panse")},
 		// A bot that only the list recognizes.
 		{sqlmap, bot(t, "sqlmap", "sqlmap")},
 		// Bots that only uasurfer recognizes: the name of the table of
