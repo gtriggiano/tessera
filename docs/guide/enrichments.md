@@ -324,7 +324,7 @@ enrichment:
 sets:
   blocked_bots:
     type: string
-    values: [OpenAI GPT, Claude Bot, Bytespider]
+    values: [OpenAI GPTBot, Claude Bot, ByteDance Spider]
 policy:
   default_action: allow
   rules:

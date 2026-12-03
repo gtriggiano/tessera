@@ -25,6 +25,7 @@ These are not part of the public interface:
 - the wording of the documentation, and performance;
 - the exact text of error messages on standard error, and of configuration warnings, in the `warning` field of [`config_warning`](./logs.md#config-warning) too;
 - the output of [`tessera eval`](./cli.md#tessera-eval), [`tessera version`](./cli.md#tessera-version), [`tessera config validate`](./cli.md#tessera-config-validate), its warnings included, [`tessera config print`](./cli.md#tessera-config-print) and [`tessera help`](./cli.md#tessera-and-tessera-help), and of `tessera eval` and `tessera version` with `--output json` too. A new release can change their fields and their form. In a script, rely on the exit status of a command, such as that of `tessera config validate`. `tessera eval` exits with status 0 whatever the decision: use it to read and try a policy, not in automation.
+- the names and the descriptions that `ua.bot.name` and `ua.bot.description` give, and which bot, browser, operating system and device tessera recognizes in a `user-agent` header. Any release can change them. Before you upgrade, compare the names in your sets with the [bot names reference](./bot-names.md) of the new version.
 
 ## Compatible additions
 
