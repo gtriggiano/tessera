@@ -37,6 +37,7 @@ updates:
       - /internal/k8s/testdata/central
       - /internal/k8s/testdata/sidecar
       - /internal/k8s/testdata/envoy
+      - /internal/k8s/testdata/maxmind
       - /internal/k8s/testdata/upstream
     schedule:
       interval: monthly

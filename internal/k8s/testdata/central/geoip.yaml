@@ -1,8 +1,9 @@
 # In place of the first download, which needs a MaxMind account, the init
 # container copies the example databases from the ConfigMap geoip to the
 # volume geoip. The container that keeps them up to date runs as in the
-# example, every 5 seconds, against an address where nothing listens: every
-# update fails, and the pod must stay ready.
+# example, every 5 seconds, against the fake of the update service in the
+# namespace maxmind: the first update writes newer databases, which tessera
+# must read without a restart.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,7 +25,7 @@ spec:
             - name: INTERVAL_SECONDS
               value: "5"
             - name: GEOIPUPDATE_HOST
-              value: http://127.0.0.1:1
+              value: http://updates.maxmind.svc.cluster.local:8080
             - name: GEOIPUPDATE_RETRY_FOR
               value: 1s
       volumes:

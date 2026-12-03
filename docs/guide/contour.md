@@ -156,7 +156,7 @@ kubectl get pods --namespace tessera
 
 ```text
 serviceaccount/tessera created
-configmap/tessera-config-kthctdkcb2 created
+configmap/tessera-config-fm597ff77m created
 service/tessera created
 deployment.apps/tessera created
 poddisruptionbudget.policy/tessera created
@@ -630,7 +630,7 @@ kubectl rollout status deployment/tessera --namespace tessera
 
 ```text
 serviceaccount/tessera unchanged
-configmap/tessera-config-b722kh2hm6 created
+configmap/tessera-config-6km9k4h9mf created
 service/tessera unchanged
 deployment.apps/tessera configured
 poddisruptionbudget.policy/tessera configured
@@ -729,6 +729,7 @@ With `protocol: h2`, Envoy calls tessera over TLS, and `validation` makes it che
    server:
      listen: ":9001"
      max_connection_age: 5m
+     drain_delay: 20s
      tls:
        cert_file: /run/secrets/tls/tls.crt
        key_file: /run/secrets/tls/tls.key
@@ -764,7 +765,7 @@ With `protocol: h2`, Envoy calls tessera over TLS, and `validation` makes it che
    ```text
    extensionservice.projectcontour.io/tessera configured
    serviceaccount/tessera unchanged
-   configmap/tessera-config-5g85t9hd52 created
+   configmap/tessera-config-4799h2d9d9 created
    service/tessera unchanged
    deployment.apps/tessera configured
    poddisruptionbudget.policy/tessera configured

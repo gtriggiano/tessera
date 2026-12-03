@@ -9,6 +9,10 @@ server:
   # connection that ends after this age lets Envoy open a new one, which can
   # reach another replica.
   max_connection_age: 5m
+  # After SIGTERM, tessera answers for this long, with /readyz at 503, while
+  # the pod leaves the Service: new connections still reach the pod until
+  # every node knows, which takes seconds on a busy node.
+  drain_delay: 20s
 admin:
   # The kubelet probes and Prometheus reach the address of the pod.
   listen: ":9090"

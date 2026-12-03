@@ -136,7 +136,7 @@ kubectl rollout status deployment/tessera --namespace tessera
 
 ```text
 serviceaccount/tessera created
-configmap/tessera-config-kthctdkcb2 created
+configmap/tessera-config-fm597ff77m created
 service/tessera created
 deployment.apps/tessera created
 poddisruptionbudget.policy/tessera created

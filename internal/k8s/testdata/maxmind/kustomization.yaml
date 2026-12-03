@@ -1,0 +1,10 @@
+# A fake of the update service of MaxMind, which geoipupdate reaches through
+# GEOIPUPDATE_HOST: an Envoy that answers the requests for the metadata and
+# the downloads of GeoLite2-City and GeoLite2-ASN with newer example
+# databases. The test generates its configuration and the archives, in the
+# ConfigMap updates.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: maxmind
+resources:
+  - updates.yaml

@@ -3,8 +3,12 @@
 package k8s
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gtriggiano/tessera/internal/mmdbtest"
 )
 
 // run runs a command and returns its standard output, trimmed.
@@ -246,9 +252,104 @@ configMapGenerator:
     files:
       - GeoLite2-City.mmdb=docs/examples/geo.mmdb
       - GeoLite2-ASN.mmdb=docs/examples/asn.mmdb
+  - name: updates
+    namespace: maxmind
+    files:
+      - updates/envoy.yaml
+      - updates/GeoLite2-City.tar.gz
+      - updates/GeoLite2-ASN.tar.gz
 generatorOptions:
   disableNameSuffixHash: true
 `
+
+// updatedBuildEpoch is the build time of the databases that the fake of the
+// update service serves: a week after the example databases.
+const updatedBuildEpoch = mmdbtest.BuildEpoch + 7*86400
+
+// updatesEnvoy is the configuration of the fake of the update service of
+// MaxMind: the metadata of each edition, with the MD5 of its database, and its
+// download, a tar.gz archive with the database, as geoipupdate requests them.
+const updatesEnvoy = `static_resources:
+  listeners:
+    - name: updates
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 8080 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: updates
+                route_config:
+                  max_direct_response_body_size_bytes: 1048576
+                  virtual_hosts:
+                    - name: all
+                      domains: ["*"]
+                      routes:%s
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+`
+
+const updatesRoutes = `
+                        - match:
+                            path: /geoip/updates/metadata
+                            query_parameters:
+                              - name: edition_id
+                                string_match: { exact: %[1]s }
+                          direct_response:
+                            status: 200
+                            body: { inline_string: '{"databases":[{"edition_id":"%[1]s","md5":"%[2]s","date":"%[3]s"}]}' }
+                        - match: { path: /geoip/databases/%[1]s/download }
+                          direct_response:
+                            status: 200
+                            body: { filename: /etc/envoy/%[1]s.tar.gz }
+                          response_headers_to_add:
+                            - header: { key: last-modified, value: "%[4]s" }`
+
+// writeUpdates writes into dir the configuration of the fake of the update
+// service and its archives, and returns the MD5 of each database by edition.
+func writeUpdates(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	built := time.Unix(updatedBuildEpoch, 0).UTC()
+	city, asn := mmdbtest.CityDatabase(6), mmdbtest.ASNDatabase()
+	city.BuildEpoch, asn.BuildEpoch = updatedBuildEpoch, updatedBuildEpoch
+	sums := map[string]string{}
+	routes := ""
+	for edition, writer := range map[string]*mmdbtest.Writer{"GeoLite2-City": city, "GeoLite2-ASN": asn} {
+		database, err := writer.Bytes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := md5.Sum(database)
+		sums[edition] = hex.EncodeToString(sum[:])
+		var archive bytes.Buffer
+		gz := gzip.NewWriter(&archive)
+		tw := tar.NewWriter(gz)
+		name := fmt.Sprintf("%s_%s/%s.mmdb", edition, built.Format("20060102"), edition)
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(database)), ModTime: built, Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(database); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, edition+".tar.gz"), archive.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		routes += fmt.Sprintf(updatesRoutes, edition, sums[edition], built.Format(time.DateOnly), built.Format(time.RFC1123))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "envoy.yaml"), fmt.Appendf(nil, updatesEnvoy, routes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return sums
+}
 
 // TestKubernetesExamples applies the two topologies of
 // docs/examples/kubernetes/ to a kind cluster, waits for their pods to be
@@ -312,6 +413,10 @@ func TestKubernetesExamples(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "kustomization.yaml"), fmt.Appendf(nil, rootKustomization, repository, suffix), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(filepath.Join(dir, "updates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sums := writeUpdates(t, filepath.Join(dir, "updates"))
 	must(t, ctx, "docker", "cp", dir+string(filepath.Separator)+".", c.node+":/tessera")
 	t.Log(c.kubectl(t, "apply", "--kustomize", "/tessera"))
 
@@ -321,6 +426,7 @@ func TestKubernetesExamples(t *testing.T) {
 		{"edge", "upstream"},
 		{"envoy", "envoy"},
 		{"envoy", "upstream"},
+		{"maxmind", "updates"},
 	} {
 		c.kubectl(t, "rollout", "status", "--namespace", d.namespace, "deployment/"+d.deployment, "--timeout", "5m")
 	}
@@ -390,31 +496,73 @@ func TestKubernetesExamples(t *testing.T) {
 		}
 	})
 
-	// The overlay makes the container geoipupdate try an update every 5
-	// seconds, and fail: it keeps running, and the pods stay ready with the
-	// databases they read at startup.
+	// Next to Envoy, the overlay makes the container geoipupdate try an
+	// update every 5 seconds against an address where nothing listens: it
+	// fails on the connection, after it has taken its lock file in the volume
+	// of the databases. The container keeps running, and the pods stay ready
+	// with the databases they read at startup.
 	t.Run("failed updates", func(t *testing.T) {
-		for _, d := range []struct{ namespace, selector string }{
-			{"tessera", "app.kubernetes.io/name=tessera"},
-			{"edge", "app.kubernetes.io/name=envoy"},
-		} {
-			pods := strings.Fields(c.kubectl(t, "get", "pods", "--namespace", d.namespace, "--selector", d.selector, "--output", "jsonpath={.items[*].metadata.name}"))
-			for _, pod := range pods {
-				deadline := time.Now().Add(60 * time.Second)
-				for {
-					logs := c.kubectl(t, "logs", "--namespace", d.namespace, pod, "--container", "geoipupdate")
-					// geoipupdate reads its configuration and tries to
-					// download, which fails on the connection.
-					if strings.Count(logs, "Error retrieving updates: ") >= 2 && strings.Count(logs, "geoipupdate failed: the databases in use stay") >= 2 {
-						break
+		const selector = "app.kubernetes.io/name=envoy"
+		pods := strings.Fields(c.kubectl(t, "get", "pods", "--namespace", "edge", "--selector", selector, "--output", "jsonpath={.items[*].metadata.name}"))
+		for _, pod := range pods {
+			deadline := time.Now().Add(60 * time.Second)
+			for {
+				logs := c.kubectl(t, "logs", "--namespace", "edge", pod, "--container", "geoipupdate")
+				// Errors that geoipupdate prints without --verbose, such as
+				// "initializing file lock: creating lock file directory: mkdir
+				// /usr/local/share/GeoIP: read-only file system" without
+				// GEOIPUPDATE_DB_DIR on amd64, and "md5 of new database (…)
+				// does not match expected md5 (…)".
+				for _, wrong := range []string{"read-only file system", "permission denied", "mkdir", "lock file", "no such file"} {
+					if strings.Contains(logs, wrong) {
+						t.Fatalf("edge/%s: geoipupdate fails on the file system (%q):\n%s", pod, wrong, logs)
 					}
-					if time.Now().After(deadline) {
-						t.Fatalf("%s/%s: geoipupdate did not fail twice:\n%s", d.namespace, pod, logs)
-					}
-					time.Sleep(2 * time.Second)
 				}
+				if strings.Count(logs, "connect: connection refused") >= 2 && strings.Count(logs, "geoipupdate failed: the databases in use stay") >= 2 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("edge/%s: geoipupdate did not fail twice on the connection:\n%s", pod, logs)
+				}
+				time.Sleep(2 * time.Second)
 			}
-			c.kubectl(t, "wait", "--namespace", d.namespace, "--for", "condition=Ready", "pod", "--selector", d.selector, "--timeout", "10s")
+		}
+		c.kubectl(t, "wait", "--namespace", "edge", "--for", "condition=Ready", "pod", "--selector", selector, "--timeout", "10s")
+		c.checkRestarts(t)
+	})
+
+	// In the central service, the overlay makes the container geoipupdate
+	// update the databases every 5 seconds from the fake of the update
+	// service, which serves newer ones: geoipupdate writes them to the volume,
+	// and tessera reads them at its next check, without a restart.
+	t.Run("updated databases", func(t *testing.T) {
+		const selector = "app.kubernetes.io/name=tessera"
+		built := time.Unix(updatedBuildEpoch, 0).UTC().Format(time.RFC3339)
+		pods := strings.Fields(c.kubectl(t, "get", "pods", "--namespace", "tessera", "--selector", selector, "--output", "jsonpath={.items[*].metadata.name}"))
+		for _, pod := range pods {
+			// The first check of tessera comes enrichment.geo.refresh, 1m,
+			// after it is ready.
+			deadline := time.Now().Add(150 * time.Second)
+			for {
+				updates := c.kubectl(t, "logs", "--namespace", "tessera", pod, "--container", "geoipupdate")
+				// The errors of geoipupdate, as next to Envoy.
+				for _, wrong := range []string{"read-only file system", "permission denied", "mkdir", "lock file", "md5 of new database"} {
+					if strings.Contains(updates, wrong) {
+						t.Fatalf("tessera/%s: geoipupdate fails (%q):\n%s", pod, wrong, updates)
+					}
+				}
+				logs := c.kubectl(t, "logs", "--namespace", "tessera", pod, "--container", "tessera")
+				written := strings.Contains(updates, `"new_hash":"`+sums["GeoLite2-City"]+`"`) && strings.Contains(updates, `"new_hash":"`+sums["GeoLite2-ASN"]+`"`)
+				read := strings.Contains(logs, " msg=database_loaded database=geo database_type=GeoIP2-City build_time="+built+" ") &&
+					strings.Contains(logs, " msg=database_loaded database=asn database_type=GeoLite2-ASN build_time="+built+" ")
+				if written && read {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("tessera/%s: the databases of %s were not updated (written %v, read %v).\ngeoipupdate:\n%s\ntessera:\n%s", pod, built, written, read, updates, logs)
+				}
+				time.Sleep(3 * time.Second)
+			}
 		}
 		c.checkRestarts(t)
 	})
@@ -423,6 +571,15 @@ func TestKubernetesExamples(t *testing.T) {
 	// through Envoy, on a new connection each and on persistent connections:
 	// a pod that stops takes no request with it, so every request reaches
 	// the upstream.
+	//
+	// A stopping pod keeps accepting new connections for about 20 seconds:
+	// the 15-second wait and the 5-second drain of the preStop hook of Envoy,
+	// and the server.drain_delay of the central service. A kube-proxy that
+	// updates the rules of the node later than that still sends connections
+	// to a pod that has stopped. Such a red run shows "no connection" next to
+	// Envoy, after a hang of about two minutes, and 503 on the central
+	// service: check how busy the runner was before you suspect the
+	// manifests.
 	t.Run("rollout", func(t *testing.T) {
 		type result struct {
 			name   string
@@ -457,8 +614,9 @@ func TestKubernetesExamples(t *testing.T) {
 		for _, e := range envoys {
 			c.kubectl(t, "rollout", "status", "--namespace", e.namespace, "deployment/"+e.deployment, "--timeout", "5m")
 		}
-		// The pods that stop finish their shutdown after the rollout.
-		time.Sleep(30 * time.Second)
+		// The pods that stop finish their shutdown after the rollout, within
+		// their grace period of 45 seconds.
+		time.Sleep(45 * time.Second)
 		c.kubectl(t, "exec", "-n", "other", "client", "--", "touch", "/run/load/stop")
 		for range envoys {
 			for range loads {

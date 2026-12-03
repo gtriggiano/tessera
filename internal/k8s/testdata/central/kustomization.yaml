@@ -1,5 +1,6 @@
 # The central service of docs/examples/kubernetes/central, in the namespace
-# tessera, with the example databases in place of the MaxMind ones.
+# tessera, with the example databases in place of the first download, and
+# the fake of the update service in place of MaxMind for the next ones.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: tessera
@@ -7,8 +8,8 @@ resources:
   - ../../../../docs/examples/kubernetes/central
 patches:
   - path: geoip.yaml
-# A false account: the first download does not use it, and the updates
-# that do fail on the connection, before any authentication.
+# A false account: the first download does not use it, and the fake of the
+# update service does not check it.
 secretGenerator:
   - name: maxmind
     literals:

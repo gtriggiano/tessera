@@ -167,7 +167,7 @@ kubectl rollout status deployment/tessera --namespace tessera
 namespace/tessera created
 secret/maxmind created
 serviceaccount/tessera created
-configmap/tessera-config-kthctdkcb2 created
+configmap/tessera-config-fm597ff77m created
 service/tessera created
 deployment.apps/tessera created
 poddisruptionbudget.policy/tessera created
@@ -369,6 +369,7 @@ With [`server.tls`](../reference/configuration.md#server-tls), tessera speaks TL
    server:
      listen: ":9001"
      max_connection_age: 5m
+     drain_delay: 20s
      tls:
        cert_file: /etc/tessera-tls/tls.crt
        key_file: /etc/tessera-tls/tls.key
@@ -444,7 +445,7 @@ With [`server.tls`](../reference/configuration.md#server-tls), tessera speaks TL
 
    ```text
    serviceaccount/tessera unchanged
-   configmap/tessera-config-5tk8f94g4t created
+   configmap/tessera-config-mh5m489dkd created
    service/tessera unchanged
    deployment.apps/tessera configured
    poddisruptionbudget.policy/tessera configured

@@ -9,7 +9,7 @@ Deploy **tessera** on Kubernetes from the example manifests, as a central servic
 The manifests are in the [`docs/examples/kubernetes/` directory](https://github.com/gtriggiano/tessera/tree/v{{VERSION}}/docs/examples/kubernetes) of each release, and name the image of that release. Copy the directory, and adapt the files as this page describes. The manifests of a release candidate name the latest release instead: to try the candidate, change the image to its tag.
 
 ::: tip What the tests of tessera run
-The continuous integration of tessera applies both directories to a [kind](https://kind.sigs.k8s.io/) cluster, and sends requests through each Envoy. It does not download the databases from MaxMind, which needs an account: it copies the example databases of the repository in place of the two `geoipupdate` containers. The outputs on this page come from a run on kind, with the same replacement.
+The continuous integration of tessera applies both directories to a [kind](https://kind.sigs.k8s.io/) cluster, and sends requests through each Envoy, during a rolling restart too. It does not reach MaxMind, which needs an account. In place of the first download, it copies the example databases of the repository. The daily updates of the central service run against a fake of the MaxMind update service, which serves newer example databases, and those next to Envoy against an address where nothing listens. The outputs on this page come from a run on kind, with the same replacements.
 :::
 
 ## Prerequisites
@@ -52,6 +52,7 @@ The directory `central/` holds three files. `config.yaml` is the tessera configu
 
 - [`server.listen`](../reference/configuration.md#server-listen) and [`admin.listen`](../reference/configuration.md#admin-listen) listen on every interface of the pod, so that Envoy, the kubelet and Prometheus reach them.
 - Envoy reaches every replica through the one address of the Service. [`server.max_connection_age`](../reference/configuration.md#server-max-connection-age) makes Envoy open new connections from time to time, which spread across the replicas ([Run several instances](./deployment.md#run-several-instances)).
+- [`server.drain_delay`](../reference/configuration.md#server-drain-delay) is `20s`. A pod that stops leaves the Service, and new connections still reach it until every node knows: seconds, on a busy node. Meanwhile tessera keeps answering, with `/readyz` at 503, then closes its listeners.
 - The databases are the files that `geoipupdate` writes to the volume `geoip`.
 - The policy has the rules `admin` and `public-site` of the [Quickstart](./quickstart.md#write-a-policy), a rule on [`asn`](../reference/expressions.md#asn) and an upstream header from [`geo`](../reference/expressions.md#geo). Replace it with yours.
 
@@ -61,10 +62,10 @@ The directory `central/` holds three files. `config.yaml` is the tessera configu
 
 - **Replicas.** The Deployment runs two replicas, on different nodes when the cluster has room. A rolling update starts a new pod before it stops an old one, and the PodDisruptionBudget keeps one replica running while a node drains.
 - **Probes.** The liveness probe reads `/livez` and the readiness probe `/readyz`, on the admin port ([Probes](./deployment.md#probes)). tessera reads its databases before it opens its listeners, so it needs no startup probe.
-- **Shutdown.** `terminationGracePeriodSeconds` is longer than [`server.drain_delay`](../reference/configuration.md#server-drain-delay) and [`server.shutdown_timeout`](../reference/configuration.md#server-shutdown-timeout) together. A pod that stops leaves the Service at once, and finishes the calls in progress ([Shut down without cutting requests](./deployment.md#shut-down-without-cutting-requests)).
+- **Shutdown.** On SIGTERM, tessera answers for `server.drain_delay`, then closes its listeners and finishes the calls in progress ([Shut down without cutting requests](./deployment.md#shut-down-without-cutting-requests)). `terminationGracePeriodSeconds`, 45, is longer than `server.drain_delay` and [`server.shutdown_timeout`](../reference/configuration.md#server-shutdown-timeout) together: 20 seconds, and 20 at most.
 - **Resources.** Each container has requests and a memory limit. tessera has no CPU limit: a CPU limit throttles the process, and delays its decisions. Its memory limit must hold the peaks of memory at startup and while tessera reads a new release of the databases. `GOMEMLIMIT` keeps them below the limit ([Size the memory](#size-the-memory)).
 - **Security context.** Every container runs as the user `65532` of the image, with a read-only root file system, no capabilities and the `RuntimeDefault` seccomp profile. The pods get no service account token: tessera never calls the Kubernetes API.
-- **Databases.** The init container `geoipupdate-first` downloads the databases before tessera starts, since tessera does not start without them. Its image writes its log under `/tmp`, which the volume `geoipupdate-tmp` keeps writable. The container `geoipupdate` then downloads each new release, once a day. tessera checks the files every [`enrichment.geo.refresh`](../reference/configuration.md#enrichment-geo-refresh) and [`enrichment.asn.refresh`](../reference/configuration.md#enrichment-asn-refresh), and uses a new release without a restart.
+- **Databases.** The init container `geoipupdate-first` downloads the databases before tessera starts, since tessera does not start without them. Its image writes its log under `/tmp`, which the volume `geoipupdate-tmp` keeps writable. The container `geoipupdate` then downloads each new release, once a day. Both containers set `GEOIPUPDATE_DB_DIR`: the default directory of the program depends on the platform of its image, and the root file system is read-only. tessera checks the files every [`enrichment.geo.refresh`](../reference/configuration.md#enrichment-geo-refresh) and [`enrichment.asn.refresh`](../reference/configuration.md#enrichment-asn-refresh), and uses a new release without a restart.
 - **A failed download.** When MaxMind cannot be reached, or refuses your license key, the container `geoipupdate` writes `geoipupdate failed: the databases in use stay`, and tries again the next day. The pod stays ready, and tessera keeps the databases it has. The alert `TesseraDatabaseOld` reports databases that stopped changing ([Alerts](./monitoring.md#alerts)).
 - **Network.** The Service `tessera` has the gRPC port, for Envoy. It has the admin port too, for a Prometheus that finds its targets through a Service, as a ServiceMonitor does. Prometheus still scrapes each pod. The NetworkPolicy `tessera` admits Envoy to the first port and Prometheus to the second ([Restrict the network](#restrict-the-network)).
 
@@ -82,7 +83,7 @@ kubectl get pods --namespace tessera
 
 ```text
 serviceaccount/tessera created
-configmap/tessera-config-kthctdkcb2 created
+configmap/tessera-config-fm597ff77m created
 service/tessera created
 deployment.apps/tessera created
 poddisruptionbudget.policy/tessera created
@@ -91,8 +92,8 @@ Waiting for deployment "tessera" rollout to finish: 0 of 2 updated replicas are 
 Waiting for deployment "tessera" rollout to finish: 1 of 2 updated replicas are available...
 deployment "tessera" successfully rolled out
 NAME                       READY   STATUS    RESTARTS   AGE
-tessera-65bf455464-jc82z   2/2     Running   0          9s
-tessera-65bf455464-wlqv2   2/2     Running   0          9s
+tessera-5c8df46647-vwznc   2/2     Running   0          13s
+tessera-5c8df46647-wg5xc   2/2     Running   0          13s
 ```
 
 Each pod runs two containers: tessera and `geoipupdate`. When `geoipupdate-first` cannot download the databases, the pods stay in `Init:Error` or `Init:CrashLoopBackOff`. Its log gives the cause:
@@ -102,7 +103,7 @@ kubectl logs --namespace tessera deployment/tessera --container geoipupdate-firs
 ```
 
 ```text
-Found 2 pods, using pod/tessera-6c8cb88b56-584sd
+Found 2 pods, using pod/tessera-5bb8f86857-7992t
 # STATE: Running geoipupdate
 Error retrieving updates: downloading editions: unexpected HTTP status code: received HTTP status code: 401: {"code":"AUTHORIZATION_INVALID","error":"Your account ID or license key could not be authenticated."}
 ```
@@ -166,7 +167,7 @@ The directory `sidecar/` holds four files. `config.yaml` is the tessera configur
 <<< @/examples/kubernetes/sidecar/proxy.yaml{yaml}
 
 - **Sidecar container.** tessera is an init container with `restartPolicy: Always`, which makes it a [sidecar container](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/). The kubelet starts Envoy once the startup probe of tessera passes, so Envoy never calls a tessera that does not listen yet. At shutdown, the kubelet stops Envoy first, and tessera once Envoy has exited.
-- **Shutdown of Envoy.** Envoy stops at once on SIGTERM. Its `preStop` hook first drains it for 5 seconds, through the admin interface, while the Service stops sending it new connections. During the [drain](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/operations/draining), Envoy asks every client to close its connection: with `connection: close` on the next response in HTTP/1.1, and with GOAWAY in HTTP/2. The client opens a new one, to another pod. `terminationGracePeriodSeconds` is longer than the drain and [`server.shutdown_timeout`](../reference/configuration.md#server-shutdown-timeout) together.
+- **Shutdown of Envoy.** Envoy stops at once on SIGTERM. Its `preStop` hook first waits 15 seconds, while the pod leaves the Service: Envoy accepts and answers new connections as usual. Then the hook drains Envoy for 5 seconds, through the admin interface. During the [drain](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/operations/draining), Envoy asks every client to close its connection: with `connection: close` on the next response in HTTP/1.1, and with GOAWAY in HTTP/2. The client opens a new one, to another pod. `terminationGracePeriodSeconds`, 45, is longer than the hook and [`server.shutdown_timeout`](../reference/configuration.md#server-shutdown-timeout) together.
 - **Probes.** tessera has a startup, a liveness and a readiness probe on its admin port. Envoy is ready once its listener accepts connections.
 - **Ports.** The Service `envoy` has the port of Envoy only. The tessera gRPC listener and the Envoy admin interface are on the loopback interface. The tessera admin listener is on a port of the pod, for the kubelet and Prometheus.
 - **Replicas, resources, security context and databases** are as in the central service. Each pod downloads its own copy of the databases.
@@ -196,8 +197,8 @@ Waiting for deployment "envoy" rollout to finish: 0 of 2 updated replicas are av
 Waiting for deployment "envoy" rollout to finish: 1 of 2 updated replicas are available...
 deployment "envoy" successfully rolled out
 NAME                     READY   STATUS    RESTARTS   AGE
-envoy-84b87dd8bd-5w8bv   3/3     Running   0          3s
-envoy-84b87dd8bd-s7d9j   3/3     Running   0          3s
+envoy-748f6f859f-kwhsr   3/3     Running   0          3s
+envoy-748f6f859f-rblmc   3/3     Running   0          3s
 ```
 
 Each pod runs three containers: tessera, Envoy and `geoipupdate`. Expose the Service `envoy` as your cluster exposes an entry point, such as a Service of type `LoadBalancer` or an ingress. Then choose the source of the client address that matches the path of the requests ([Set the client address](./client-address.md)).
@@ -328,7 +329,7 @@ kubectl apply --kustomize central --namespace tessera
 
 ```text
 serviceaccount/tessera unchanged
-configmap/tessera-config-68mm852c4b created
+configmap/tessera-config-2kbd9d69gt created
 service/tessera unchanged
 deployment.apps/tessera configured
 poddisruptionbudget.policy/tessera configured
@@ -369,7 +370,7 @@ curl -i -H 'Host: www.example.com' http://127.0.0.1:8080/admin/users
 
 ```text
 HTTP/1.1 404 Not Found
-date: Wed, 02 Dec 2026 12:40:08 GMT
+date: Thu, 03 Dec 2026 11:46:29 GMT
 server: envoy
 content-length: 0
 ```
@@ -381,8 +382,8 @@ kubectl logs --namespace edge deployment/envoy --container tessera --tail 1
 ```
 
 ```text
-Found 2 pods, using pod/envoy-84b87dd8bd-5w8bv
-ts=2026-12-02T12:40:08.949Z level=warn msg=decision request_id=5348f50c-3a18-45f9-97d6-03e3b243d0b1 host=www.example.com method=GET path=/admin/users client_ip=127.0.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.057
+Found 2 pods, using pod/envoy-748f6f859f-kwhsr
+ts=2026-12-03T11:46:29.860Z level=warn msg=decision request_id=555df96e-9f2f-41ed-97f6-c3b1edde3ba4 host=www.example.com method=GET path=/admin/users client_ip=127.0.0.1 action=deny enforced=true rule=admin reason=rule duration_ms=0.041
 ```
 
 Through `kubectl port-forward`, the request reaches Envoy from the loopback interface of the pod, so the client address is `127.0.0.1`. For the central service, send the same requests through your Envoy, and read the log of `deployment/tessera` in the namespace `tessera`.

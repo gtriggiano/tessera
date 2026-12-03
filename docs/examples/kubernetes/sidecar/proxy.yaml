@@ -32,9 +32,9 @@ spec:
     spec:
       serviceAccountName: envoy
       automountServiceAccountToken: false
-      # Longer than the drain of Envoy and server.shutdown_timeout of tessera
-      # together: 5s + 20s.
-      terminationGracePeriodSeconds: 30
+      # Longer than the preStop hook of Envoy and server.shutdown_timeout of
+      # tessera together: 15s + 5s + 20s.
+      terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -50,7 +50,9 @@ spec:
           type: RuntimeDefault
       initContainers:
         # Downloads the databases before tessera starts, which needs them. The
-        # entry script of the image writes its log under /tmp.
+        # entry script of the image writes its log under /tmp. Both
+        # geoipupdate containers name the directory of the databases: the
+        # default of the program depends on the platform of the image.
         - name: geoipupdate-first
           image: ghcr.io/maxmind/geoipupdate:v8.0.0@sha256:51e70dd6f16cd3e4d845ac02d09940b10772a75b9d741427d235a78570923c1d
           env:
@@ -60,6 +62,8 @@ spec:
               value: /run/secrets/maxmind/license-key
             - name: GEOIPUPDATE_EDITION_IDS
               value: GeoLite2-ASN GeoLite2-City
+            - name: GEOIPUPDATE_DB_DIR
+              value: /usr/share/GeoIP
           resources:
             requests:
               cpu: 10m
@@ -137,9 +141,11 @@ spec:
           readinessProbe:
             tcpSocket:
               port: http
-          # Envoy stops at once on SIGTERM. Before, the hook drains its
-          # connections through the admin interface, on the loopback
-          # interface of the pod, while the Service stops sending it new ones.
+          # Envoy stops at once on SIGTERM. Before, the hook waits while the
+          # pod leaves the Service, which takes seconds on a busy node: Envoy
+          # accepts new connections as usual. Then it drains Envoy through the
+          # admin interface, on the loopback interface of the pod: Envoy asks
+          # its clients to close their connections, for 5 seconds.
           lifecycle:
             preStop:
               exec:
@@ -147,6 +153,7 @@ spec:
                   - bash
                   - -c
                   - |
+                    sleep 15
                     (
                       exec 3<>/dev/tcp/127.0.0.1/9901 &&
                         printf 'POST /drain_listeners?graceful HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' >&3 &&
@@ -191,6 +198,8 @@ spec:
               value: /run/secrets/maxmind/license-key
             - name: GEOIPUPDATE_EDITION_IDS
               value: GeoLite2-ASN GeoLite2-City
+            - name: GEOIPUPDATE_DB_DIR
+              value: /usr/share/GeoIP
             - name: INTERVAL_SECONDS
               value: "86400"
           resources:
