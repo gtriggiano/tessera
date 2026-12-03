@@ -50,7 +50,7 @@ editLink: false
 
 This page lists every name that **tessera** can give to a bot in ` + "`ua.bot.name`" + `, once, with the description that ` + "`ua.bot.description`" + ` gives with it, in the order of the names, whatever their case. How tessera recognizes and names a bot is in the [expressions reference](./expressions.md#ua).
 
-The names and the descriptions depend on the version of the list of crawler-user-agents that tessera is built with: this page lists those of the version of tessera that this site documents.
+The names depend on the version of tessera, and the descriptions on the version of the crawler-user-agents list that it is built with. This page lists those of the version of tessera that this site documents.
 
 ` + "`ua.bot.description`" + ` is empty when only the analysis of browsers recognizes the bot, and no pattern of the list matches its header, even for a name that has a description here; a name without a description here is one that the list does not describe, such as one that only that analysis gives. A name that several patterns of the list give has here the description of the first of them, and in ` + "`ua.bot.description`" + ` the one of the pattern that matches.
 

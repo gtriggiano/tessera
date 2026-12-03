@@ -80,7 +80,7 @@ decision: allow (rule public-site, reason rule)
 The same request from GPTBot, OpenAI's crawler, stops at the first rule. Add its header to the command, with `--header 'user-agent: Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)'`:
 
 ```text
-ua.bot.name  "OpenAI GPT"
+ua.bot.name  "OpenAI GPTBot"
 ua.is_bot    true
 
 ai-crawlers  true -> deny  AI crawlers stay out of the site.

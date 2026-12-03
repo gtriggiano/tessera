@@ -45,7 +45,7 @@ policy:
     - name: ai-crawlers
       description: AI crawlers stay out of the site.
       action: deny
-      when: ua.is_bot && ua.bot.name in ["OpenAI GPT", "Claude Bot", "CCBot", "Perplexity Bot"]
+      when: ua.is_bot && ua.bot.name in ["OpenAI GPTBot", "Claude Bot", "Common Crawl Bot", "Perplexity Bot"]
       response:
         status: 403
         body: No AI crawlers, please.
@@ -89,7 +89,7 @@ tessera eval --host www.example.com --path /docs \
 ```
 
 ```text
-ua.bot.name  "OpenAI GPT"
+ua.bot.name  "OpenAI GPTBot"
 ua.is_bot    true
 
 ai-crawlers  true -> deny  AI crawlers stay out of the site.

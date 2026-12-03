@@ -72,10 +72,10 @@ func TestAnalyze(t *testing.T) {
 		{bingbot, bot(t, "Bing Bot", "bingbot")},
 		{"Mozilla/5.0 (compatible; Yahoo! Slurp; http://help.yahoo.com/help/us/ysearch/slurp)", bot(t, "Yahoo Slurp", "Slurp")},
 		{"facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)", bot(t, "Facebook Crawler", "facebookexternalhit")},
-		{"Mozilla/5.0 (compatible; coccocbot-web/1.1; +http://help.coccoc.com/searchengine)", bot(t, "Coccoc Bot", "coccoc")},
+		{"Mozilla/5.0 (compatible; coccocbot-web/1.1; +http://help.coccoc.com/searchengine)", bot(t, "Coc Coc Bot", "coccoc")},
 		// Another crawler of the same operator keeps its own name, here one
 		// of the table for a literal pattern.
-		{"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot", bot(t, "OpenAI GPT", "GPTBot")},
+		{"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot", bot(t, "OpenAI GPTBot", "GPTBot")},
 		{"Googlebot-Image/1.0", bot(t, "Googlebot Image", "Googlebot-Image")},
 		{claudeBot, bot(t, "Claude Bot", "[cC]laude[bB]ot")},
 		{curl, bot(t, "curl", "^curl")},
@@ -86,7 +86,7 @@ func TestAnalyze(t *testing.T) {
 		{sqlmap, bot(t, "sqlmap", "sqlmap")},
 		// Bots that only uasurfer recognizes: the name of the table of
 		// tessera, without a description, and none for the generic bot.
-		{"Mozilla/5.0 (compatible; duckduckbot)", Record{Device: DeviceBot, IsBot: true, Bot: Bot{Name: "DuckDuck Bot"}}},
+		{"Mozilla/5.0 (compatible; duckduckbot)", Record{Device: DeviceBot, IsBot: true, Bot: Bot{Name: "DuckDuckGo Bot"}}},
 		{"Mozilla/5.0 (compatible; ahrefsbot)", Record{Device: DeviceBot, IsBot: true, Bot: Bot{Name: "Ahrefs"}}},
 		{"Mozilla/5.0 (compatible; googlebot)", Record{Device: DeviceBot, IsBot: true, Bot: Bot{Name: "Googlebot"}}},
 		{"Mozilla/5.0 (compatible; ExampleCrawler/1.0)", Record{Device: DeviceBot, IsBot: true}},
@@ -398,14 +398,17 @@ func TestCrawlerAliases(t *testing.T) {
 		"msnbot":              "MSN Bot",
 		"Slurp":               "Yahoo Slurp",
 		"facebookexternalhit": "Facebook Crawler",
-		"coccoc":              "Coccoc Bot",
+		"coccoc":              "Coc Coc Bot",
 		"Applebot":            "Apple Bot",
 		"Baiduspider":         "Baidu Spider",
-		"DuckDuckBot":         "DuckDuck Bot",
+		"DuckDuckBot":         "DuckDuckGo Bot",
 		"LinkedInBot":         "LinkedIn Bot",
 		"Twitterbot":          "Twitter Bot",
 		"PerplexityBot":       "Perplexity Bot",
 		"yandex.com/bots":     "Yandex Bot",
+		"CCBot":               "Common Crawl Bot",
+		"Bytespider":          "ByteDance Spider",
+		"PetalBot":            "Petal Bot",
 	}
 	if !maps.Equal(crawlerAliases, want) {
 		t.Errorf("crawlerAliases %v, want %v", crawlerAliases, want)
@@ -436,7 +439,7 @@ func TestCrawlerAliases(t *testing.T) {
 		}
 	}
 	// Different crawlers of the same operators keep names of their own.
-	for _, name := range []string{"OpenAI GPT", "OpenAI ChatGPT User", "OpenAI SearchBot", "Claude Bot", "Anthropic AI", "Googlebot Image", "Facebook Facebot", "Meta FacebookBot", "Bing Ads Bot", "Bing Preview", "Yahoo Japan"} {
+	for _, name := range []string{"OpenAI GPTBot", "OpenAI ChatGPT User", "OpenAI SearchBot", "Claude Bot", "Anthropic AI", "Googlebot Image", "Facebook Facebot", "Meta FacebookBot", "Bing Ads Bot", "Bing Preview", "Yahoo Japan"} {
 		if !slices.Contains(crawlerNames(), name) {
 			t.Errorf("%s is not a name of the list any more", name)
 		}

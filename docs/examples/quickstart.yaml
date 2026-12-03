@@ -15,7 +15,7 @@ policy:
     - name: ai-crawlers
       description: AI crawlers stay out of the site.
       action: deny
-      when: ua.is_bot && ua.bot.name in ["OpenAI GPT", "Claude Bot", "CCBot", "Perplexity Bot"]
+      when: ua.is_bot && ua.bot.name in ["OpenAI GPTBot", "Claude Bot", "Common Crawl Bot", "Perplexity Bot"]
       response:
         status: 403
         body: No AI crawlers, please.
