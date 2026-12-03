@@ -84,7 +84,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: tessera
-          image: ghcr.io/gtriggiano/tessera:0.0.0 # x-release-please-version
+          image: ghcr.io/gtriggiano/tessera:1.0.0 # x-release-please-version
           ports:
             - name: grpc
               containerPort: 9001
