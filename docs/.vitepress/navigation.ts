@@ -36,6 +36,9 @@ export const sidebar: DefaultTheme.SidebarMulti = {
         { text: 'Set the client address', link: '/guide/client-address' },
         { text: 'Deploy and shut down', link: '/guide/deployment' },
         { text: 'Deploy on Kubernetes', link: '/guide/kubernetes' },
+        { text: 'Use tessera with Istio', link: '/guide/istio' },
+        { text: 'Use tessera with Envoy Gateway', link: '/guide/envoy-gateway' },
+        { text: 'Use tessera with Contour', link: '/guide/contour' },
       ],
     },
     {

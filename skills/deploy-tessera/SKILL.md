@@ -21,6 +21,9 @@ The documentation is the source of truth, and every page has a Markdown version.
 | Ports, probes, shutdown and the security checklist | `https://gtriggiano.github.io/tessera/guide/deployment.md` |
 | What tessera trusts, and what Envoy must guarantee | `https://gtriggiano.github.io/tessera/architecture/security.md` |
 | Kubernetes manifests and memory sizing | `https://gtriggiano.github.io/tessera/guide/kubernetes.md` |
+| Istio: the extension provider and the `CUSTOM` authorization policy | `https://gtriggiano.github.io/tessera/guide/istio.md` |
+| Envoy Gateway: the `SecurityPolicy` and the `ReferenceGrant` | `https://gtriggiano.github.io/tessera/guide/envoy-gateway.md` |
+| Contour: the `ExtensionService` and the `HTTPProxy` | `https://gtriggiano.github.io/tessera/guide/contour.md` |
 | Rules, audit mode, missing data | `https://gtriggiano.github.io/tessera/guide/policy-rules.md` |
 | Sets, and their files | `https://gtriggiano.github.io/tessera/guide/sets.md` |
 | The `geo`, `asn` and `ua` enrichments, and the MaxMind databases | `https://gtriggiano.github.io/tessera/guide/enrichments.md` |
@@ -88,7 +91,10 @@ tessera needs these settings of Envoy. The Connect Envoy guide shows each one in
 - **Leave the request body out.** Leave `with_request_body` unset: tessera does not read the body.
 - **TLS.** With `server.tls`, give the cluster a TLS transport socket that checks the certificate and the name of tessera. With `server.tls.client_ca_file`, add the client certificate of Envoy. Envoy offers TLS 1.2 at most by default: with `server.tls.min_version: "1.3"`, raise its `tls_maximum_protocol_version`. "Encrypt the connection with TLS" in the Connect Envoy guide shows each setting.
 - **The client address.** Match Envoy to the source of `client_ip`, as the next section describes.
-- **A gateway or a mesh built on Envoy** exposes these settings in its own resources. Find the equivalent of each one in its documentation, and use tessera as a central service. When you find no equivalent of a setting, stop and tell the user which one.
+- **A gateway or a mesh built on Envoy** exposes these settings in its own resources, and calls tessera as a central service. For Istio, Envoy Gateway and Contour, follow the guide of the product, in the table at the top, and check its traps below. For another product, find the equivalent of each setting in its documentation. When you find no equivalent of a setting, stop and tell the user which one.
+- **Istio.** The `envoyExtAuthzGrpc` provider waits 600 seconds by default: set its `timeout`. A `CUSTOM` policy sends to tessera only the requests that its rules match: write `rules: [{}]`. Set `numTrustedProxies` of the gateway to the value of `client_ip.trusted_hops`. By default the gateway only resolves `.` and `..`: set `connectionSettings.profile: EDGE` in `meshConfig.defaultConfig`, then restart the gateway pods, to merge slashes, redirect encoded slashes and reject header names with underscores.
+- **Envoy Gateway.** A `SecurityPolicy` on a route, on a listener (`sectionName`) or on a ListenerSet replaces the one of the Gateway: without its own `extAuth`, its requests skip tessera. Only a route policy can merge instead, with `mergeType: StrategicMerge`; elsewhere, repeat the `extAuth` block. The Gateway takes one `SecurityPolicy`: add `extAuth` to the one it has. Keep `failOpen: false`: with `true`, the proxies also skip tessera while the policy is invalid, such as when tessera has no ready pod. A policy that calls tessera in another namespace needs a `ReferenceGrant` there.
+- **Contour.** An `HTTPProxy` takes `authorization` only on a virtual host with TLS. A route with `permitInsecure: true` serves plain HTTP without asking tessera: set `disablePermitInsecure: true` in the Contour configuration. Contour fixes the status of a request without a decision at 403. Contour cannot make Envoy reject encoded slashes or header names with underscores: the Contour guide gives tessera rules that deny them. Envoy offers TLS 1.2 at most to an `ExtensionService`: keep `server.tls.min_version` at `"1.2"`.
 
 ## 5. Set the client address
 

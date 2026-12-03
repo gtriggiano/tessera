@@ -47,6 +47,8 @@ tessera relies on Envoy for what it cannot see. [What Envoy needs](../reference/
 | The client address configured as `client_ip` expects, with clients that reach Envoy only through the proxies that it counts ([Set the client address](../guide/client-address.md)) | tessera reads the address of a proxy, or one that the client wrote. |
 | TLS to tessera on a network that others share ([Encrypt the connection with TLS](../guide/connect-envoy.md#encrypt-the-connection-with-tls)) | Another workload can read the requests that Envoy describes, or answer in place of tessera. |
 
+[Use tessera with Istio](../guide/istio.md), [Use tessera with Envoy Gateway](../guide/envoy-gateway.md) and [Use tessera with Contour](../guide/contour.md) show how each of these products sets them.
+
 ## The listeners
 
 The gRPC listener answers whoever reaches it. Such a client can ask for decisions, to learn your policy, and use capacity up to the [limits](../reference/grpc-api.md#limits). It cannot change what tessera answers Envoy. It can still write `decision` events and raise `tessera_decisions_total`, fill a custom metric up to its `max_series`, and hold connections up to `server.max_connections`. By default, the listener has no TLS and no authentication: let only Envoy reach it. With [`server.tls.client_ca_file`](../reference/configuration.md#server-tls-client-ca-file), it accepts only a client certificate that your authority signs.

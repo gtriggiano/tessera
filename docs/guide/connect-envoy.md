@@ -11,6 +11,8 @@ Configure Envoy to ask **tessera** about every HTTP request before it sends the 
 - tessera running where Envoy can reach its gRPC listener, at [`server.listen`](../reference/configuration.md#server-listen): port `9001` by default. [Installation](./installation.md) shows how to get it.
 - Envoy, with its `ext_authz` HTTP filter. The examples on this page run with Envoy 1.40.
 
+With Istio, Envoy Gateway or Contour, you configure Envoy through the product's resources: follow [Use tessera with Istio](./istio.md), [Use tessera with Envoy Gateway](./envoy-gateway.md) or [Use tessera with Contour](./contour.md).
+
 ## Add the cluster
 
 Envoy reaches tessera through a cluster. gRPC runs over HTTP/2, so the cluster enables it with `http2_protocol_options`. Add the cluster to `static_resources`, with the address of your tessera in place of `tessera`:

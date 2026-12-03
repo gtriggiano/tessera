@@ -133,6 +133,8 @@ clusters:
 
 Run Envoy in the namespace `envoy`, with the label `app.kubernetes.io/name: envoy` on its pods: the NetworkPolicy `tessera` admits only those pods to the gRPC port. When your Envoy runs elsewhere, change the selectors of the policy to match its pods.
 
+When Envoy belongs to Istio, Envoy Gateway or Contour, follow [Use tessera with Istio](./istio.md), [Use tessera with Envoy Gateway](./envoy-gateway.md) or [Use tessera with Contour](./contour.md): each deploys this central service.
+
 ## Deploy tessera next to Envoy
 
 Create the namespace and the Secret, here `edge`:
