@@ -86,7 +86,7 @@ spec:
         # A sidecar container, with restartPolicy Always: Envoy starts once
         # its startup probe passes, and the kubelet stops it after Envoy.
         - name: tessera
-          image: ghcr.io/gtriggiano/tessera:1.0.0 # x-release-please-version
+          image: ghcr.io/gtriggiano/tessera:1.0.1 # x-release-please-version
           restartPolicy: Always
           ports:
             - name: admin
