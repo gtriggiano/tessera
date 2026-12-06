@@ -11,21 +11,38 @@ These pages explain how **tessera** works inside, and why, so that you can predi
 tessera is one process. The diagram shows the components that a check request meets, and those that run beside it in the background.
 
 ```mermaid
+---
+config:
+  layout: grid
+  grid:
+    placements:
+      envoy: { row: 1, column: 1 }
+      adapter: { row: 2, column: 1 }
+      engine: { row: 3, column: 1 }
+      decision: { row: 4, column: 1 }
+      admin: { row: 5, column: 1 }
+      files: { row: 1, column: 2 }
+      refreshers: { row: 2, column: 2 }
+      memory: { row: 3, column: 2 }
+      record: { row: 4, column: 2 }
+      workers: { row: 5, column: 2 }
+---
 flowchart TD
   accTitle: The components of tessera
-  accDescr: Envoy sends a check request to the gRPC listener, where the adapter turns it into a normalized request with its client address. The engine decides it with the rules in order, and reads one snapshot of the sets and the databases, and the user-agent cache, all in memory. tessera counts the decision in the built-in metrics and queues its decision event and its custom metrics, then answers Envoy. In the background, a writer sends the queued events to standard output, and workers count the custom metrics. Refreshers check the set files and the database files, and swap a new copy in atomically. The admin listener serves the probes and the metrics.
+  accDescr: Envoy sends a check request to the gRPC listener, where the adapter turns it into a normalized request with its client address. The engine evaluates the rules in order to make a decision. It reads one snapshot of the sets and databases, and the user-agent cache, all in memory. The decision determines the response to Envoy. Before sending the response, tessera counts the decision in the built-in metrics and queues its decision event and custom metrics. In the background, a writer sends the queued events to standard output, and workers count the custom metrics. Refreshers check the set files and the database files, and swap a new copy in atomically. The admin listener serves the probes and the metrics.
   envoy([Envoy]) -->|check request| adapter[gRPC listener and adapter]
   adapter --> engine[Engine: rules in order]
-  engine -->|one snapshot| memory[(Memory: sets, databases, user-agent cache)]
-  engine -->|decision| record[Built-in metrics and queues]
-  record -->|response| envoy
+  memory[(Memory: sets, databases, user-agent cache)] -->|one snapshot| engine
+  engine --> decision[Decision]
+  decision -->|response| envoy
+  decision --> record[Built-in metrics and queues]
   record -.-> workers[Background: event writer, custom metric workers]
   files[/Set files and database files/] -.-> refreshers[Background: refreshers]
   refreshers -.->|atomic swap| memory
   record -.-> admin[Admin listener: /livez, /readyz, /metrics]
 ```
 
-The solid arrows are the path of a decision, which reads memory only. The dotted arrows run beside it: only the background components touch files and standard output.
+The solid arrows show the request and response path, which reads memory only. tessera records the decision before it answers Envoy. The dotted arrows show background work and the metrics exposed by the admin listener.
 
 ## The pages
 

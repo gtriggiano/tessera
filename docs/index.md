@@ -80,7 +80,7 @@ Envoy calls the gRPC listener of tessera. Orchestrators and Prometheus use a sep
 ```mermaid
 flowchart TB
   accTitle: tessera in a deployment
-  accDescr: A client sends a request to Envoy. Envoy's ext_authz filter asks the gRPC listener of tessera, which decides with the policy rules. The rules read the sets and the databases that tessera holds in memory, and tessera checks their files again in the background. Envoy sends an allowed request on to the upstream, and answers a denied one itself. Orchestrators and Prometheus use the separate admin listener for liveness, readiness and metrics.
+  accDescr: A client sends a request to Envoy. Envoy's ext_authz filter sends a Check to the tessera gRPC listener. The policy rules read the sets and databases in memory to make a decision. The listener sends a CheckResponse back to Envoy. Envoy forwards an allowed request to the upstream and sends the denial response to the client for a denied request. tessera checks the set and database files in the background. Orchestrators and Prometheus use the separate admin listener for liveness, readiness and metrics.
   C["Client"]
   E["Envoy<br/>(ext_authz filter)"]
   U["Upstream"]
@@ -95,9 +95,11 @@ flowchart TB
   C --> E
   E -->|"allowed requests"| U
   E -->|"Check"| G
+  G -->|"CheckResponse"| E
   O -->|"/livez, /readyz,<br/>/metrics"| A
   G --> R
-  R --> D
+  R -->|"decision"| G
+  D --> R
   F -.->|"checked in the background"| D
 ```
 

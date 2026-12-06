@@ -52,21 +52,30 @@ At startup, a file that tessera cannot use is a configuration error, and tessera
 
 Each set file and each database file has a refresher of its own, which checks the file every [`sets.<name>.refresh`](../reference/configuration.md#sets-name-refresh), [`enrichment.geo.refresh`](../reference/configuration.md#enrichment-geo-refresh) or [`enrichment.asn.refresh`](../reference/configuration.md#enrichment-asn-refresh). The interval counts from the end of the previous check, so two checks of one file never overlap. The refreshers start once tessera is ready.
 
-The diagram shows one check.
+Each check starts with the file identity. tessera reads the file when its identity is new or cannot be trusted. A failed, unchanged, or rejected check keeps the copy in use.
 
 ```mermaid
+---
+config:
+  layout: grid
+  flowchart:
+    wrappingWidth: 260
+  grid:
+    columnGap: 52
+    placements:
+      stat: { row: 1, column: 1 }
+      fromIdentity: { row: 1, column: 2 }
+      read: { row: 2, column: 1 }
+      fromContent: { row: 2, column: 2 }
+      swap: { row: 3, column: 1 }
+---
 flowchart TD
   accTitle: One check of a set file or a database file
-  accDescr: At each check, tessera reads the state of the file. A file that is missing, cannot be read or is not a regular file fails the check, and the copy in use stays. A file with the trusted identity of the copy in use is unchanged, without a read. A file with the trusted identity of the last rejected version is rejected again, also without a read. Any other file is read whole and parsed. Content that is invalid or exceeds a ceiling is rejected, and the copy in use stays. Content equal to that of the copy in use is unchanged. New valid content replaces the copy in use atomically.
-  check[Check, every refresh] --> stat{State of the file}
-  stat -->|missing or unreadable| failed[Failed: the copy in use stays]
-  stat -->|identity of the copy in use| unchanged[Unchanged]
-  stat -->|identity of the last rejected version| rejected[Rejected: the copy in use stays]
-  stat -->|another identity| read[Read and parse the whole file]
-  read -->|cannot be read| failed
-  read -->|invalid| rejected
-  read -->|content of the copy in use| unchanged
-  read -->|new valid content| swap[Replace the copy in use, atomically]
+  accDescr: Each check starts with the identity of the file. A missing file, an error while checking or reading it, or a file that is not regular fails the check. Without reading the file, tessera reports unchanged when its trusted identity matches the copy in use. It reports rejected when the trusted identity matches the last rejected version. Otherwise, tessera reads and parses the file. Identical content is unchanged. Content that is invalid or exceeds a ceiling is rejected. Only valid, different content replaces the copy in use, in one atomic step.
+  stat[Check the file identity] --> fromIdentity["Cannot check file → Failed<br/>Trusted current identity → Unchanged<br/>Trusted rejected identity → Rejected"]
+  stat -->|no trusted match| read[Read and parse the file]
+  read --> fromContent["Read error → Failed<br/>Same content → Unchanged<br/>Invalid content → Rejected"]
+  read -->|new valid content| swap[Replace the copy atomically]
 ```
 
 ### File identity
