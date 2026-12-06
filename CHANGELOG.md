@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/gtriggiano/tessera/compare/v1.0.0...v1.0.1) (2026-12-06)
+
+
+### Dependencies
+
+* bump github.com/monperrus/crawler-user-agents from 1.79.0 to 1.86.0 ([#18](https://github.com/gtriggiano/tessera/issues/18)) ([cba35d1](https://github.com/gtriggiano/tessera/commit/cba35d1bbd803a84adaacb44b05f7922e68f107b))
+
 ## 1.0.0 (2026-12-03)
 
 

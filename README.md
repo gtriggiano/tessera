@@ -67,7 +67,7 @@ Run tessera from its container image, with `config.yaml` mounted where the image
 
 <!-- x-release-please-start-version -->
 ```sh
-alias tessera='docker run --rm -v "$PWD/config.yaml:/etc/tessera/config.yaml:ro" ghcr.io/gtriggiano/tessera:1.0.0'
+alias tessera='docker run --rm -v "$PWD/config.yaml:/etc/tessera/config.yaml:ro" ghcr.io/gtriggiano/tessera:1.0.1'
 ```
 <!-- x-release-please-end -->
 
