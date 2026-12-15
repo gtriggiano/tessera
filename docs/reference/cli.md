@@ -694,11 +694,11 @@ tessera version --output json
 Prints the build information of the binary:
 
 ```text
-tessera {{VERSION}} (revision 3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d; go1.27.4; built 2026-11-21T10:15:00Z)
+tessera {{VERSION}} (revision 3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d; go1.27.5; built 2026-11-21T10:15:00Z)
 ```
 
 ```json
-{"version":"{{VERSION}}","revision":"3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d","go_version":"go1.27.4","build_time":"2026-11-21T10:15:00Z"}
+{"version":"{{VERSION}}","revision":"3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d","go_version":"go1.27.5","build_time":"2026-11-21T10:15:00Z"}
 ```
 
 | JSON field | Content |
