@@ -50,7 +50,7 @@ Every series of these metrics exists from startup, at zero for a counter. Label 
 Always `1`. The labels identify the binary, with the values that [`tessera version`](./cli.md#tessera-version) prints: `version` is `dev` and `revision` is `unknown` when the build did not set them.
 
 ```text
-tessera_build_info{go_version="go1.27.4",revision="3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d",version="{{VERSION}}"} 1
+tessera_build_info{go_version="go1.27.5",revision="3c9d5e8f6a7b4c2d1e0f9a8b7c6d5e4f3a2b1c0d",version="{{VERSION}}"} 1
 ```
 
 ### `tessera_config_info`

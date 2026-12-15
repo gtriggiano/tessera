@@ -150,7 +150,7 @@ bin/tessera version
 `make build` writes the binary to `bin/tessera`. A build from source reports the version `dev`, with the commit it was built from and the date of that commit:
 
 ```text
-tessera dev (revision 1ef3243fd10921f8ca1c9eda2df3f7ef74b26302; go1.27.4; built 2026-11-30T14:33:01Z)
+tessera dev (revision 1ef3243fd10921f8ca1c9eda2df3f7ef74b26302; go1.27.5; built 2026-11-30T14:33:01Z)
 ```
 
 To build the code of a release, check out its tag (`git checkout v{{VERSION}}`) before `make build`. [CONTRIBUTING.md](https://github.com/gtriggiano/tessera/blob/main/CONTRIBUTING.md) describes the other targets and the checks.
