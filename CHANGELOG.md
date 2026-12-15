@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.2](https://github.com/gtriggiano/tessera/compare/v1.0.1...v1.0.2) (2026-12-15)
+
+
+### Dependencies
+
+* bump github.com/monperrus/crawler-user-agents from 1.86.0 to 1.89.0 ([#23](https://github.com/gtriggiano/tessera/issues/23)) ([16d44d9](https://github.com/gtriggiano/tessera/commit/16d44d999dda617f817c88dc542727e64b14f5a2))
+* bump Go to 1.27.5 and golang.org/x/net to 0.64.0 ([#26](https://github.com/gtriggiano/tessera/issues/26)) ([3d5406b](https://github.com/gtriggiano/tessera/commit/3d5406bcfda925d4c15dc31d56278a7665f48499))
+
 ## [1.0.1](https://github.com/gtriggiano/tessera/compare/v1.0.0...v1.0.1) (2026-12-06)
 
 
