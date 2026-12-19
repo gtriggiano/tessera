@@ -534,8 +534,7 @@ After startup, [`database_load_failed`](./logs.md#database-load-failed) reports 
 | --- | --- |
 | `the file does not exist`, `not a regular file`, `the file cannot be opened: permission denied`, `the file cannot be opened`, `the file cannot be read` | Cannot be read. |
 | `the file is larger than 512 MiB` | Is larger than the ceiling. |
-| `the file is not a valid MMDB database` | Is not a database, or has a search tree or a record that tessera cannot read. |
-| `the MMDB database has an unsupported format: tessera reads binary format 2, IP version 4 or 6, and records of 24, 28 or 32 bits` | Is a database of another format. |
+| `the file is not a valid MMDB database` | Is not a database, is a database of another format, or has a search tree or a record that tessera cannot read. |
 
 A file whose records do not have the schema of its key gives the problem that [`enrichment.geo.database`](#enrichment-geo-database) or [`enrichment.asn.database`](#enrichment-asn-database) names.
 

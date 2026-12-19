@@ -287,9 +287,9 @@ func TestInvalidContent(t *testing.T) {
 		{"text", Geo, []byte("192.0.2.0/24\n"), "the file is not a valid MMDB database"},
 		{"no metadata", Geo, city[:marker], "the file is not a valid MMDB database"},
 		{"truncated tree", Geo, append(slices.Clone(city[:40]), city[marker:]...), "the file is not a valid MMDB database"},
-		{"format version", Geo, withMetadata("binary_format_major_version", uint16(3)), ErrUnsupported.Error()},
-		{"IP version", Geo, withMetadata("ip_version", uint16(5)), ErrUnsupported.Error()},
-		{"record size", Geo, withMetadata("record_size", uint16(20)), ""},
+		{"format version", Geo, withMetadata("binary_format_major_version", uint16(3)), "the file is not a valid MMDB database"},
+		{"IP version", Geo, withMetadata("ip_version", uint16(5)), "the file is not a valid MMDB database"},
+		{"record size", Geo, withMetadata("record_size", uint16(20)), "the file is not a valid MMDB database"},
 		{"metadata of another type", Geo, withMetadata("node_count", "many"), "the file is not a valid MMDB database"},
 		{"geo schema", Geo, wrongGeoData, "a record of the database does not have the schema of a GeoIP2 City or Country database"},
 		{"asn schema", ASN, wrongASNData, "a record of the database does not have the schema of a GeoLite2 ASN database"},
@@ -300,11 +300,7 @@ func TestInvalidContent(t *testing.T) {
 			if db != nil || err == nil {
 				t.Fatalf("accepted: %v", db)
 			}
-			if tc.want == "" {
-				if err != ErrInvalid && err != ErrUnsupported {
-					t.Errorf("error %v", err)
-				}
-			} else if err.Error() != tc.want {
+			if err.Error() != tc.want {
 				t.Errorf("error %q, want %q", err, tc.want)
 			}
 		})
@@ -520,7 +516,7 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Add([]byte{})
 	f.Add([]byte("\xAB\xCD\xEFMaxMind.com"))
-	fixed := []error{ErrInvalid, ErrUnsupported, errGeoSchema, errASNSchema}
+	fixed := []error{ErrInvalid, errGeoSchema, errASNSchema}
 	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("0.0.0.0"), netip.MustParseAddr("255.255.255.255"), netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("::"), netip.MustParseAddr("ffff::1")}
 	f.Fuzz(func(t *testing.T, content []byte) {
 		for _, k := range Kinds {
