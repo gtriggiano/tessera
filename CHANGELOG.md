@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/gtriggiano/tessera/compare/v1.0.2...v1.0.3) (2026-12-19)
+
+
+### Dependencies
+
+* bump golang.org/x/net from 0.64.0 to 0.65.0 ([#31](https://github.com/gtriggiano/tessera/issues/31)) ([23f2409](https://github.com/gtriggiano/tessera/commit/23f2409b8b57c4400a4aebd72ef8a4c69f72a9c5))
+
 ## [1.0.2](https://github.com/gtriggiano/tessera/compare/v1.0.1...v1.0.2) (2026-12-15)
 
 
