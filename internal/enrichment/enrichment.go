@@ -55,11 +55,10 @@ var MaxBuildTime = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
 // The problems of the content of a database. They never repeat the content.
 var (
-	ErrTooLarge    = errors.New("the file is larger than 512 MiB")
-	ErrInvalid     = errors.New("the file is not a valid MMDB database")
-	ErrUnsupported = errors.New("the MMDB database has an unsupported format: tessera reads binary format 2, IP version 4 or 6, and records of 24, 28 or 32 bits")
-	errGeoSchema   = errors.New("a record of the database does not have the schema of a GeoIP2 City or Country database")
-	errASNSchema   = errors.New("a record of the database does not have the schema of a GeoLite2 ASN database")
+	ErrTooLarge  = errors.New("the file is larger than 512 MiB")
+	ErrInvalid   = errors.New("the file is not a valid MMDB database")
+	errGeoSchema = errors.New("a record of the database does not have the schema of a GeoIP2 City or Country database")
+	errASNSchema = errors.New("a record of the database does not have the schema of a GeoLite2 ASN database")
 )
 
 // ErrLookup is the error of a lookup that failed: the search tree or the
@@ -130,8 +129,8 @@ func ReadAtMost(k Kind, r io.Reader, size, maxBytes int64) (*Database, error) {
 // records of the first networks of the tree as the lookups do, without
 // reading the whole database: at least one of them must have a key of the
 // schema of the kind, so that a database of the other kind is rejected.
-// Invalid content is ErrInvalid, ErrUnsupported, or the error of records
-// without the schema of the kind.
+// Invalid content, a database of another format included, is ErrInvalid,
+// or the error of records without the schema of the kind.
 func Parse(k Kind, content []byte) (db *Database, err error) {
 	defer func() {
 		// The content is a file of the operator, but a failure of the
@@ -147,14 +146,13 @@ func parse(k Kind, content []byte) (*Database, error) {
 	if k != Geo && k != ASN {
 		return nil, errUnknownKind
 	}
+	// OpenBytes rejects a binary format other than 2, an IP version other
+	// than 4 or 6 and a record size other than 24, 28 or 32 bits.
 	reader, err := maxminddb.OpenBytes(content)
 	if err != nil {
 		return nil, ErrInvalid
 	}
 	m := reader.Metadata
-	if m.BinaryFormatMajorVersion != 2 || m.IPVersion != 4 && m.IPVersion != 6 || m.RecordSize != 24 && m.RecordSize != 28 && m.RecordSize != 32 {
-		return nil, ErrUnsupported
-	}
 	built := MaxBuildTime
 	if m.BuildEpoch <= uint(MaxBuildTime.Unix()) {
 		built = time.Unix(int64(m.BuildEpoch), 0).UTC()
