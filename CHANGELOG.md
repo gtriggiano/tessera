@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.3](https://github.com/gtriggiano/tessera/compare/v1.0.2...v1.0.3) (2026-12-19)
+
+
+### Dependencies
+
+* bump github.com/oschwald/maxminddb-golang/v2 from 2.9.1 to 2.10.0 ([#37](https://github.com/gtriggiano/tessera/issues/37)) ([6008057](https://github.com/gtriggiano/tessera/commit/6008057e393b13f8a69849c9d9c715e34301b404))
+* bump golang.org/x/net from 0.64.0 to 0.65.0 ([#31](https://github.com/gtriggiano/tessera/issues/31)) ([23f2409](https://github.com/gtriggiano/tessera/commit/23f2409b8b57c4400a4aebd72ef8a4c69f72a9c5))
+* bump google.golang.org/grpc from 1.85.0 to 1.86.0 ([#29](https://github.com/gtriggiano/tessera/issues/29)) ([7a469f6](https://github.com/gtriggiano/tessera/commit/7a469f61bef70384503ebafca47917067ac7c97b))
+
 ## [1.0.2](https://github.com/gtriggiano/tessera/compare/v1.0.1...v1.0.2) (2026-12-15)
 
 
