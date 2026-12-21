@@ -18,7 +18,9 @@
 // -window. A request marked unique_agent gets a user-agent header that no
 // other request has, the header of the file followed by -window and its
 // number. It prints the line "started <unix nanoseconds>" when the first
-// request is due, then a JSON summary of the requests of the window.
+// request is due, then a JSON summary of the requests of the window. When
+// requests of the file have a class, the summary adds the requests and the
+// latency of each class.
 //
 // sample prints, every -interval, a JSON line with the memory of process 1
 // of its PID namespace, from /proc, and of its cgroup, from /sys/fs/cgroup:
@@ -71,6 +73,9 @@ type Request struct {
 	Headers map[string]string `json:"headers"`
 	// UniqueAgent gives the request a user-agent header of its own.
 	UniqueAgent bool `json:"unique_agent,omitempty"`
+	// Class, when set, is the class of the request, whose latency the
+	// summary reports apart too.
+	Class string `json:"class,omitempty"`
 }
 
 // Summary is what send prints about the requests of the window.
@@ -89,6 +94,20 @@ type Summary struct {
 	// LateMicros is the largest delay between when a request was due and
 	// when it was sent.
 	LateMicros float64
+	// Classes are the requests of the window by class, absent when no
+	// request of the file has a class. A request without a class is in
+	// none.
+	Classes map[string]Class `json:",omitempty"`
+}
+
+// Class is what send prints about the requests of a class in the window.
+type Class struct {
+	// Requests were due in the window.
+	Requests int
+	// LatencyMicros are the p50, p99 and p99.9 of the latency of those
+	// that got a response, in microseconds, as in Summary; absent when
+	// none got one.
+	LatencyMicros map[string]float64 `json:",omitempty"`
 }
 
 // job is a request to send, its index in the file and when it is due.
@@ -102,6 +121,7 @@ type result struct {
 	status  int // 0 for an error
 	latency time.Duration
 	late    time.Duration
+	class   string
 }
 
 func send(args []string) error {
@@ -176,7 +196,7 @@ func send(args []string) error {
 					status = resp.StatusCode
 				}
 				if inWindow {
-					mine = append(mine, result{status: status, latency: time.Since(j.due), late: sent.Sub(j.due)})
+					mine = append(mine, result{status: status, latency: time.Since(j.due), late: sent.Sub(j.due), class: r.Class})
 				}
 			}
 			results <- mine
@@ -196,17 +216,34 @@ func send(args []string) error {
 	workers.Wait()
 	close(results)
 
-	s := Summary{Rate: *rate, Responses: map[int]int{}}
-	var latencies []time.Duration
+	var all [][]result
 	for rs := range results {
+		all = append(all, rs)
+	}
+	return json.NewEncoder(os.Stdout).Encode(summarize(*rate, all))
+}
+
+// summarize returns the summary of the results of the window, sent at rate.
+func summarize(rate float64, window [][]result) Summary {
+	s := Summary{Rate: rate, Responses: map[int]int{}}
+	var latencies []time.Duration
+	classes := map[string]int{}
+	byClass := map[string][]time.Duration{}
+	for _, rs := range window {
 		for _, r := range rs {
 			s.Requests++
+			if r.class != "" {
+				classes[r.class]++
+			}
 			if r.status == 0 {
 				s.Errors++
 				continue
 			}
 			s.Responses[r.status]++
 			latencies = append(latencies, r.latency)
+			if r.class != "" {
+				byClass[r.class] = append(byClass[r.class], r.latency)
+			}
 			s.LateMicros = max(s.LateMicros, float64(r.late.Microseconds()))
 		}
 	}
@@ -215,7 +252,21 @@ func send(args []string) error {
 	for name, q := range map[string]float64{"p50": 0.5, "p90": 0.9, "p99": 0.99, "p99.9": 0.999, "max": 1} {
 		s.LatencyMicros[name] = float64(Quantile(latencies, q).Microseconds())
 	}
-	return json.NewEncoder(os.Stdout).Encode(s)
+	for class, n := range classes {
+		if s.Classes == nil {
+			s.Classes = map[string]Class{}
+		}
+		c := Class{Requests: n}
+		if l := byClass[class]; len(l) > 0 {
+			slices.Sort(l)
+			c.LatencyMicros = map[string]float64{}
+			for name, q := range map[string]float64{"p50": 0.5, "p99": 0.99, "p99.9": 0.999} {
+				c.LatencyMicros[name] = float64(Quantile(l, q).Microseconds())
+			}
+		}
+		s.Classes[class] = c
+	}
+	return s
 }
 
 // Quantile returns the q-quantile of the sorted durations d, the smallest
