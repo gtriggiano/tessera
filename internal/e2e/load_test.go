@@ -212,7 +212,7 @@ runs:
 	}
 	reportLoad(t, order, results)
 	if settings.output != "" {
-		out, err := json.MarshalIndent(results, "", "  ")
+		out, err := marshalResults(results)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,18 +250,10 @@ func reportLoad(t *testing.T, order []string, results map[string][]map[string]fl
 				}
 			}
 			slices.Sort(values)
-			fmt.Fprintf(&b, "  %-70s %10.1f [%.1f, %.1f]\n", name, median(values), values[0], values[len(values)-1])
+			fmt.Fprintf(&b, "  %-70s %s\n", name, summarizeRuns(values))
 		}
 		t.Log(b.String())
 	}
-}
-
-func median(sorted []float64) float64 {
-	n := len(sorted)
-	if n%2 == 1 {
-		return sorted[n/2]
-	}
-	return (sorted[n/2-1] + sorted[n/2]) / 2
 }
 
 // runTail is run for a container whose log is long, as those of tessera and
@@ -854,6 +846,10 @@ func (l *loadRun) load(t *testing.T, phase string, rate float64, duration time.D
 		Errors        int
 		LatencyMicros map[string]float64
 		LateMicros    float64
+		Classes       map[string]struct {
+			Requests      int
+			LatencyMicros map[string]float64
+		}
 	}
 	if err := json.Unmarshal([]byte(summary), &s); err != nil {
 		t.Fatalf("summary of the load generator: %v: %q", err, out)
@@ -864,6 +860,15 @@ func (l *loadRun) load(t *testing.T, phase string, rate float64, duration time.D
 	l.set(phase+"/client: p99 µs", s.LatencyMicros["p99"])
 	l.set(phase+"/client: p99.9 µs", s.LatencyMicros["p99.9"])
 	l.set(phase+"/client: latest send µs", s.LateMicros)
+	for class, c := range s.Classes {
+		l.set(phase+"/client, class "+class+": requests", float64(c.Requests))
+		// A class without a response has no latency.
+		for _, q := range []string{"p50", "p99", "p99.9"} {
+			if v, ok := c.LatencyMicros[q]; ok {
+				l.set(phase+"/client, class "+class+": "+q+" µs", v)
+			}
+		}
+	}
 	if n := s.Responses["503"] + s.Errors; n > 0 {
 		t.Errorf("%s: %d requests without a decision of tessera (503 or no response)", phase, n)
 	}
@@ -878,13 +883,19 @@ func (l *loadRun) load(t *testing.T, phase string, rate float64, duration time.D
 		name string
 		q    float64
 	}{{"p50", 0.5}, {"p90", 0.9}, {"p99", 0.99}, {"p99.9", 0.999}} {
-		l.set(phase+"/tessera: decision "+q.name+" µs", 1e6*histogramQuantile(tesseraBefore, tesseraAfter, "tessera_decision_duration_seconds", q.q))
+		// +Inf, past the last bucket, is recorded: the report prints it as
+		// over that bound, not as a measure.
+		if v := histogramQuantile(tesseraBefore, tesseraAfter, "tessera_decision_duration_seconds", q.q); !math.IsNaN(v) {
+			l.results[phase+"/tessera: decision "+q.name+" µs"] = 1e6 * v
+		}
 	}
 	count := delta(tesseraBefore, tesseraAfter, "tessera_decision_duration_seconds_count", nil)
 	for _, bucket := range []struct{ le, name string }{{"0.00025", "250 µs"}, {"0.001", "1 ms"}} {
 		under := delta(tesseraBefore, tesseraAfter, "tessera_decision_duration_seconds_bucket", func(labels string) bool { return strings.Contains(labels, `le="`+bucket.le+`"`) })
 		l.set(phase+"/tessera: decisions under "+bucket.name+" %", 100*under/count)
 	}
+	bound, over := histogramOver(tesseraBefore, tesseraAfter, "tessera_decision_duration_seconds")
+	l.set(overMeasure(phase, bound), 100*over)
 	cpu := delta(tesseraBefore, tesseraAfter, "process_cpu_seconds_total", nil)
 	l.set(phase+"/tessera: CPU cores", cpu/seconds)
 	l.set(phase+"/tessera: CPU µs per decision", 1e6*cpu/decisions)
@@ -1223,46 +1234,4 @@ func delta(before, after map[string]float64, name string, match func(labels stri
 		}
 	}
 	return sum
-}
-
-// histogramQuantile returns the q-quantile of the observations of the
-// histogram name from before to after, all its labels together, by linear
-// interpolation in the bucket that holds it, as histogram_quantile does in
-// PromQL.
-func histogramQuantile(before, after map[string]float64, name string, q float64) float64 {
-	counts := map[float64]float64{}
-	for series, v := range after {
-		metric, labels, _ := strings.Cut(series, "{")
-		if metric != name+"_bucket" {
-			continue
-		}
-		_, le, _ := strings.Cut(labels, `le="`)
-		le, _, _ = strings.Cut(le, `"`)
-		bound, err := strconv.ParseFloat(le, 64)
-		if err != nil {
-			continue
-		}
-		counts[bound] += v - before[series]
-	}
-	var bounds []float64
-	for b := range counts {
-		bounds = append(bounds, b)
-	}
-	slices.Sort(bounds)
-	total := counts[math.Inf(1)]
-	if total == 0 {
-		return math.NaN()
-	}
-	rank := q * total
-	lower, below := 0.0, 0.0
-	for _, b := range bounds {
-		if counts[b] >= rank {
-			if math.IsInf(b, 1) {
-				return lower
-			}
-			return lower + (b-lower)*(rank-below)/(counts[b]-below)
-		}
-		lower, below = b, counts[b]
-	}
-	return math.NaN()
 }
