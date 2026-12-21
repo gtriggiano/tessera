@@ -87,6 +87,8 @@ When there is no event, check that tessera is ready on its admin listener, with 
 - The policy is in audit mode: tessera allows every request, and records the denials with `enforced=false`. [`tessera_policy_audit_mode`](../reference/metrics.md#tessera-policy-audit-mode) is `1`.
 - The rule that should deny has `mode: audit`, or a rule above it allows the request first.
 - Envoy got no decision, and `failure_mode_allow: true` let the request through. tessera has no `decision` event for it.
+- Envoy has `shadow_mode: true`, and sends on every request, those that tessera denies included. The `decision` event of such a request says `action=deny enforced=true`.
+- Envoy leaves out a header that the rule reads, with `allowed_headers` or `disallowed_headers`. A `deny` rule on `ua.is_bot`, or one that tests with `in` that the header is present, then does not match ([Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
 - The path that tessera decided is not the path that the upstream served ([Normalize the path](./connect-envoy.md#normalize-the-path)).
 
 **Confirm.** Describe the request to `tessera eval`: it shows the rule that decides. Here, the policy of the [Quickstart](./quickstart.md#write-a-policy) has `policy.mode: audit`, and the decision says that the denial is not enforced:
@@ -110,7 +112,22 @@ response: status 404
 
 A rule with `mode: audit` shows `true (audit)` instead, and the next rules decide.
 
-**Fix.** Set `policy.mode: enforce`, remove `mode: audit` from the rule, or move the `deny` rule above the `allow` rule ([Order the rules](./policy-rules.md#order-the-rules)). In Envoy, set `failure_mode_allow: false` ([Deny when tessera does not answer](./connect-envoy.md#deny-when-tessera-does-not-answer)).
+When `tessera eval` denies the request with the headers of the client, given with `--header`, check the headers that Envoy sends tessera: `allowed_headers` and `disallowed_headers` in its `ext_authz` filter.
+
+When the `decision` event says `enforced=true` and the request reached the upstream, read the statistics of the `ext_authz` filter on the admin interface of Envoy:
+
+```sh
+curl -s http://127.0.0.1:9901/stats | grep 'ext_authz.shadow'
+```
+
+```text
+http.front.ext_authz.shadow_denied: 1
+http.front.ext_authz.shadow_error: 0
+```
+
+`shadow_denied` counts the denials that Envoy did not apply, and `shadow_error` the calls without a decision that it let through. `front` is the `stat_prefix` of the HTTP connection manager. Without `shadow_mode`, both stay at `0`.
+
+**Fix.** Set `policy.mode: enforce`, remove `mode: audit` from the rule, or move the `deny` rule above the `allow` rule ([Order the rules](./policy-rules.md#order-the-rules)). In Envoy, set `failure_mode_allow: false` ([Deny when tessera does not answer](./connect-envoy.md#deny-when-tessera-does-not-answer)), remove `shadow_mode` ([Keep shadow mode off](./connect-envoy.md#keep-shadow-mode-off)), and let the filter send every header that your rules read ([Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
 
 ## Envoy cannot complete the TLS handshake
 
@@ -199,8 +216,8 @@ response: status 404
 
 **Fix.** It depends on the cause ([Indeterminate conditions](../reference/expressions.md#indeterminate-conditions)):
 
-- `client_ip_missing`: the source of the client address gave none. Check [`client_ip`](./client-address.md), or allow the requests without an address first ([Handle a missing client address](./policy-rules.md#handle-a-missing-client-address)).
-- `expression`: the condition failed, for example on a header that the request does not have. Test that the header is there first: `"x-api-key" in request.headers && …`.
+- `client_ip_missing`: the source of the client address gave none. Check [`client_ip`](./client-address.md), or allow the requests without an address first ([Handle a missing client address](./policy-rules.md#handle-a-missing-client-address)). With a header as the source, check that Envoy sends it to tessera ([Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
+- `expression`: the condition failed, for example on a header that the request does not have. Test that the header is there first: `"x-api-key" in request.headers && …`. When the client sends the header, check that Envoy does not leave it out ([Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
 - `set_unavailable`: a set file has failed its checks for longer than its `max_staleness` ([A set keeps its old content](#a-set-keeps-its-old-content)).
 - `database_error`: tessera could not read the record of the address in a database. Replace the database file with a valid one.
 
@@ -284,6 +301,7 @@ response: status 403
 
 - Its expression gave an empty string, which removes the header on purpose.
 - Its expression failed, or gave a value that cannot be sent: tessera removed the header, and counted it in [`tessera_upstream_header_errors_total`](../reference/metrics.md#tessera-upstream-header-errors-total).
+- Its expression reads a request header that Envoy leaves out of the call to tessera ([Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
 - The request was denied: tessera sets upstream headers only on the requests that Envoy sends on.
 
 **Confirm.** `tessera eval` shows the value of each header, or `removed`. Here, with the [upstream headers example](../reference/examples.md#upstream-headers-and-decision-fields):

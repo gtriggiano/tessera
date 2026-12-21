@@ -41,6 +41,8 @@ tessera relies on Envoy for what it cannot see. [What Envoy needs](../reference/
 | --- | --- |
 | The `ext_authz` filter on every listener whose requests tessera decides ([Add the filter](../guide/connect-envoy.md#add-the-filter)) | Envoy sends the requests of a listener without it on, undecided. So does a route that disables the filter. |
 | `failure_mode_allow: false` ([Deny when tessera does not answer](../guide/connect-envoy.md#deny-when-tessera-does-not-answer)) | Envoy allows every request that it gets no decision for. A client that makes tessera slow or unreachable gets through. |
+| `shadow_mode` unset or `false` ([Keep shadow mode off](../guide/connect-envoy.md#keep-shadow-mode-off)) | Envoy sends on every request, those that tessera denies included, whatever `failure_mode_allow` says. |
+| `allowed_headers` and `disallowed_headers` unset ([Send every header to tessera](../guide/connect-envoy.md#send-every-header-to-tessera)) | tessera decides as if the client had not sent the headers that they leave out. |
 | Path normalization ([Normalize the path](../guide/connect-envoy.md#normalize-the-path)) | tessera decides on a path other than the one the upstream serves, such as `/public/../admin`. The same section covers a path in another case. |
 | `headers_with_underscores_action: REJECT_REQUEST` ([Reject header names with underscores](../guide/connect-envoy.md#reject-header-names-with-underscores)) | A client header such as `x_client_country` can stand for the upstream header `x-client-country`. |
 | The default `max_request_headers_kb`, or lower ([Keep the limit on header size](../guide/connect-envoy.md#keep-the-limit-on-header-size)) | A condition that reads a header does work that grows with it, up to the cost limit. |

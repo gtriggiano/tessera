@@ -87,6 +87,31 @@ http_filters:
 
 [Failure modes](../reference/failure-modes.md) lists what tessera itself does when something fails.
 
+## Keep shadow mode off
+
+Leave [`shadow_mode`](https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-shadow-mode) unset in the `ext_authz` filter, or set it to `false`. With `shadow_mode: true`, the filter still asks tessera about every request, but applies no denial itself: it only records the decision for a later filter to enforce.
+
+::: danger shadow_mode applies no denial
+With `shadow_mode: true` and no filter that enforces the recorded decision, Envoy sends on the requests that tessera denies. It also sends on the requests that it gets no decision for, even with `failure_mode_allow: false`. tessera still logs and counts each denial with `enforced=true`: nothing in tessera shows that Envoy sent the request on.
+:::
+
+To try your rules without denying requests, use the [audit mode](./policy-rules.md#audit-a-policy) of tessera instead. Its `decision` events then say `enforced=false`.
+
+## Send every header to tessera
+
+Leave [`allowed_headers`](https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-allowed-headers) and [`disallowed_headers`](https://www.envoyproxy.io/docs/envoy/v1.40.2/api-v3/extensions/filters/http/ext_authz/v3/ext_authz.proto#envoy-v3-api-field-extensions-filters-http-ext-authz-v3-extauthz-disallowed-headers) unset in the `ext_authz` filter. Envoy then sends tessera every header of the request. A header that `allowed_headers` does not match, or that `disallowed_headers` matches, never reaches tessera. tessera then decides as if the client had not sent it, as [Failure modes](../reference/failure-modes.md) describes for a [condition](../reference/failure-modes.md#rules-and-conditions), an [upstream header or a decision field](../reference/failure-modes.md#upstream-headers-and-decision-fields) and a [custom metric](../reference/failure-modes.md#custom-metrics). [Pitfalls](../reference/expressions.md#pitfalls) shows how a condition can test that a header is there. Two settings of tessera read a header that you may not think of:
+
+- Without the `user-agent` header, [`ua`](../reference/expressions.md#ua) describes no client software: `ua.is_bot` is `false` for every request ([The user-agent header](../reference/failure-modes.md#the-user-agent-header)).
+- With [`client_ip.from`](../reference/configuration.md#client-ip-from) set to `header` or `x_forwarded_for`, a request without that header has no client address ([Rules and conditions](../reference/failure-modes.md#rules-and-conditions)).
+
+`request.host`, `request.method`, `request.path`, `request.query` and `request.scheme` come from other fields of the call, which these settings leave alone. `request.id` is empty when Envoy leaves out `x-request-id`.
+
+::: danger A header left out can stop a deny rule
+A `deny` rule on `ua.is_bot`, or one that tests with `in` that a header is present, stops matching when Envoy leaves the header out. The requests that it denied then reach the next rules.
+:::
+
+If you need one of these settings, let it pass every header that your configuration reads. Those are the headers of your conditions, [`upstream.headers`](../reference/configuration.md#upstream-headers), [`log.decision_fields`](../reference/configuration.md#log-decision-fields) and [`metrics.custom`](../reference/configuration.md#metrics-custom), the header that `client_ip` reads, and `user-agent` for `ua`.
+
 ## Leave the request body out
 
 tessera does not read the request body. Leave `with_request_body` unset, so that Envoy does not send it. With the body, a large request can exceed the [message size limit](../reference/grpc-api.md#limits) of the gRPC listener, and its call then fails without a decision.
