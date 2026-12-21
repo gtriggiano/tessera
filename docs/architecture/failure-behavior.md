@@ -94,6 +94,8 @@ Envoy gets no decision when tessera is unreachable, too slow, or ends the call w
 - With `false`, Envoy denies the request, with the status of `status_on_error`.
 - With `true`, Envoy allows the request. Every failure on this page that ends a call then becomes an allow.
 
+Envoy's `shadow_mode` comes first: with `shadow_mode: true`, Envoy allows such a request whatever `failure_mode_allow` says. It also allows the requests that tessera denies ([Keep shadow mode off](../guide/connect-envoy.md#keep-shadow-mode-off)).
+
 Set it to `false`, as [Deny when tessera does not answer](../guide/connect-envoy.md#deny-when-tessera-does-not-answer) shows. A shutdown reports not ready before it closes the gRPC listener, so that Envoy stops sending calls first ([Shutdown](./lifecycle.md#shutdown)). With several instances, Envoy's active health checks send the calls to those that are ready ([Run several instances](../guide/deployment.md#run-several-instances), [Health service](../reference/grpc-api.md#health-service)).
 
 ## Related pages

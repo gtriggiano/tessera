@@ -227,7 +227,7 @@ spec:
 - `failOpen: false` makes the proxies deny a request that they get no decision for. It is the default: write it, so that a change to it shows in a review ([Deny when tessera does not answer](#deny-when-tessera-does-not-answer)).
 - `statusOnError` is the status of such a denial, here 503. A denial by tessera gets 403 by default, so you can tell the two apart.
 - `timeout` bounds how long the proxies wait for a decision. Without it, they wait 10 seconds.
-- `headersToExtAuth` is left out, so the proxies send tessera every header of the request. With a list, tessera receives only the headers that it names: your rules, `ua` and [`client_ip`](../reference/configuration.md#client-ip) then see no other.
+- `headersToExtAuth` is left out, so the proxies send tessera every header of the request. With a list, tessera receives only the headers that it names: your rules, `ua` and [`client_ip`](../reference/configuration.md#client-ip) then see no other ([Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
 - `bodyToExtAuth` is left out, so the proxies do not send the body, which tessera does not read ([Leave the request body out](./connect-envoy.md#leave-the-request-body-out)).
 
 Apply both files, and read the status of the policy:

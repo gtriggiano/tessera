@@ -172,6 +172,7 @@ The [security model](../architecture/security.md) explains what tessera trusts, 
 
 - Every listener of Envoy whose requests tessera must decide has the `ext_authz` filter ([Add the filter](./connect-envoy.md#add-the-filter)).
 - Envoy denies a request when it gets no decision: [`failure_mode_allow: false`](./connect-envoy.md#deny-when-tessera-does-not-answer).
+- Envoy applies the denials, with `shadow_mode` off, and sends tessera every header ([Keep shadow mode off](./connect-envoy.md#keep-shadow-mode-off), [Send every header to tessera](./connect-envoy.md#send-every-header-to-tessera)).
 - Only Envoy reaches the gRPC listener ([The listener](../reference/grpc-api.md#the-listener)). On a network that others share, the listener requires TLS with a client certificate ([Encrypt the connection with TLS](./connect-envoy.md#encrypt-the-connection-with-tls)).
 - Only your probes and Prometheus reach the admin listener ([Admin endpoints](../reference/admin-endpoints.md)).
 - tessera reads the client address from a source that you trust ([Set the client address](./client-address.md)).
