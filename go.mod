@@ -3,7 +3,7 @@ module github.com/gtriggiano/tessera
 go 1.27.5
 
 require (
-	cel.dev/cel-go v0.33.4
+	cel.dev/cel-go v0.33.5
 	github.com/LumenResearch/uasurfer v0.3.1
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
 	github.com/gaissmai/bart v0.30.0
