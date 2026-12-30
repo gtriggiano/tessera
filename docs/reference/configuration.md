@@ -815,11 +815,11 @@ What `contains` answers when the set is unavailable, because its last successful
 
 The largest number of entries of the set. An entry is a value of the source: an item of `values`, or a line of `file` that holds a value. A value written twice counts twice, so the limit bounds both the memory of the set and the work of reading it. In an area set, an entry is a polygon: a `Polygon` counts one, and a `MultiPolygon` one for each of its polygons. More entries make the whole source invalid, at the first value or polygon beyond the limit.
 
-An entry takes memory as long as the set is in use. These figures are the memory that one copy holds, measured with sets of one million entries and with GeoJSON documents of 300,000 to 500,000 vertices:
+An entry takes memory as long as the set is in use. These figures are the memory that one copy holds. They are measured with `cidr` sets of 1,000 to one million entries, `asn` and `string` sets of one million entries, and GeoJSON documents of 300,000 to 500,000 vertices:
 
 | Type | Memory of an entry |
 | --- | --- |
-| `cidr` | About 20 bytes for IPv4 `/24` networks, and up to about 70 bytes for single IPv4 addresses and IPv6 `/64` networks. |
+| `cidr` | Up to about 100 bytes per entry, in a set of single IPv4 addresses or of IPv6 `/64` networks. Networks close to each other share memory: in a set of one million IPv4 `/24` networks, each entry takes about 20 bytes. |
 | `asn` | About 20 bytes. |
 | `string` | About 60 bytes, plus the bytes of the string. |
 | `area` | About 18 bytes for each vertex of small polygons, such as circles of 50 vertices, and about 30 bytes for each vertex of polygons of thousands of vertices. |
