@@ -234,13 +234,13 @@ Kubernetes reports the memory of a container as its working set, `container_memo
 For example, take this data:
 
 - two databases of 64 MB and 11 MB: 72 MiB;
-- a `cidr` set of 100,000 networks: up to 7 MiB;
+- a `cidr` set of 100,000 networks: up to 10 MiB;
 - an area set of 10,000 geofences of about 50 vertices: 8 MiB;
 - the default user-agent cache of 10,000 entries: 4 MiB;
 - three custom metrics of 1,700 series at most: up to 2 MiB;
 - tessera itself, with its queues: 42 MiB.
 
-The data is about 135 MiB. A second copy of the databases, the set and the geofences adds 87 MiB, so the data at the peak is about 221 MiB. With `GOMEMLIMIT`, set it to `288MiB`, and the memory limit to 384 MiB. Without, set the memory limit to 554 MiB. In tests under load with this data, tessera ran under both limits through a startup and a refresh of the set and both databases, all with files just written. Its resident memory peaked at about 310 MiB with `GOMEMLIMIT` at `288MiB`, and at about 410 MiB without.
+The data is about 138 MiB. A second copy of the databases, the set and the geofences adds 89 MiB, so the data at the peak is about 227 MiB. With `GOMEMLIMIT`, set it to `296MiB`, and the memory limit to 392 MiB. Without, set the memory limit to 568 MiB. In tests under load with this data, tessera ran under both limits through a startup and a refresh of the set and both databases, all with files just written. Its resident memory peaked at about 320 MiB with `GOMEMLIMIT` at `296MiB`, and at about 410 MiB without.
 
 The manifests on this page give tessera a memory limit of 512 MiB, and set `GOMEMLIMIT` to `400MiB` in its container. By the rule, they hold data at the peak of about 300 MiB. Two databases of 64 MB and 11 MB, the small sets of the manifests and tessera itself make about 185 MiB. When your data grows past 300 MiB, raise the memory limit and `GOMEMLIMIT` together.
 

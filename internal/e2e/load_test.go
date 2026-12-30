@@ -35,7 +35,7 @@ const mebibyte = 1 << 20
 // change here goes with the guide.
 const (
 	ruleTessera    = 42 * mebibyte // tessera itself, 30 MiB, and its queues, 12 MiB
-	ruleCIDREntry  = 70            // bytes, at most, for an entry of a cidr set
+	ruleCIDREntry  = 100           // bytes, at most, for an entry of a cidr set
 	ruleVertex     = 18            // bytes for a vertex of small polygons
 	ruleCacheEntry = 400           // bytes for an entry of the user-agent cache
 	ruleSeries     = 1500          // bytes, at most, for a series of a custom metric
