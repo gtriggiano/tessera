@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.4](https://github.com/gtriggiano/tessera/compare/v1.0.3...v1.0.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* report a file that changes during a check as one failure ([#50](https://github.com/gtriggiano/tessera/issues/50)) ([4d4743d](https://github.com/gtriggiano/tessera/commit/4d4743d0224b784710ea3fdfd704d459ff374b12))
+
+
+### Dependencies
+
+* bump cel.dev/cel-go from 0.33.4 to 0.33.5 ([#43](https://github.com/gtriggiano/tessera/issues/43)) ([b9100a6](https://github.com/gtriggiano/tessera/commit/b9100a6d7af4aa52465a12af6ff623c571ac4551))
+* bump github.com/gaissmai/bart from 0.30.0 to 0.31.2 ([#45](https://github.com/gtriggiano/tessera/issues/45)) ([00796b9](https://github.com/gtriggiano/tessera/commit/00796b95902ceaddba0fb221f63d1d9a6ac0a661))
+* bump github.com/monperrus/crawler-user-agents from 1.89.0 to 1.99.0 ([#41](https://github.com/gtriggiano/tessera/issues/41)) ([a705b67](https://github.com/gtriggiano/tessera/commit/a705b6787a7654d6d9e4e37a480e8435f593bfa7))
+
 ## [1.0.3](https://github.com/gtriggiano/tessera/compare/v1.0.2...v1.0.3) (2026-12-19)
 
 
