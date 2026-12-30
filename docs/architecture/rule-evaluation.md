@@ -14,9 +14,10 @@ The expressions of the configuration are CEL, the [Common Expression Language](h
 flowchart TD
   accTitle: From an expression to an outcome
   accDescr: When tessera reads the configuration, it parses each expression, checks its types and its literals, and compiles it once. An error stops tessera before it opens a socket. For each decision, tessera evaluates the compiled conditions with the activation of the decision. The activation holds the request, one snapshot of the sets and the databases, and the enrichments computed at their first read. An evaluation that exceeds the cost limit stops, and the condition is indeterminate. Otherwise the outcome is true, false, or indeterminate when the evaluation fails and the result depends on the failure.
+  %% The order of the arrows keeps the diagram within the width of the page.
   source[Expression in the configuration] --> parse[Parse, check the types and the literals]
-  parse -->|error| stop[Configuration error, exit status 2]
   parse --> compiled[Compiled once, shared by every decision]
+  parse -->|error| stop[Configuration error, exit status 2]
   compiled --> eval[Evaluate with the activation of the decision]
   eval --> cost{Within the cost limit?}
   cost -->|no| indeterminate[Indeterminate]

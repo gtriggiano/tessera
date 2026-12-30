@@ -99,12 +99,13 @@ export default defineConfig({
       __DOCS_SITE_ROOT__: JSON.stringify(siteRoot),
       __DOCS_VERSION__: JSON.stringify(version),
     },
-    // Mermaid's diagram engines (elk, cytoscape, katex) are split into chunks
-    // over 500 kB. They are loaded on demand, only by pages with diagrams.
+    // The index of the local search is one chunk over 500 kB. It is loaded on
+    // demand, when the reader opens the search.
     build: { chunkSizeWarningLimit: 2048 },
-    // Pre-bundle mermaid for the dev server, so the first diagram does not
-    // trigger a dependency re-optimization and a full page reload.
-    optimizeDeps: { include: ["mermaid"] },
+    // Pre-bundle mermaid and its grid layout for the dev server, so the first
+    // diagram does not trigger a dependency re-optimization and a full page
+    // reload.
+    optimizeDeps: { include: ["mermaid", "@mermaid-js/layout-grid"] },
   },
   themeConfig: {
     logo: { src: "/logo.svg", alt: "tessera" },

@@ -88,10 +88,17 @@ function themeVariables(dark: boolean) {
     mainBkg: brandSoft,
     nodeBorder: brand,
     nodeTextColor: text,
+    // The room on each side of a node's label. Mermaid's base theme leaves 30px,
+    // which makes flowcharts too wide for the page.
+    nodePaddingX: 16,
     clusterBkg: alt,
-    clusterBorder: border,
+    clusterBorder: brand,
     titleColor: text,
     edgeLabelBackground: bg,
+    // Without these, Mermaid derives them with CSS relative colors, which older
+    // browsers do not support.
+    flowchartEdgeLabelColor: text,
+    stateEdgeLabelColor: text,
     noteBkgColor: noteBg,
     noteTextColor: text,
     noteBorderColor: note,
@@ -108,7 +115,6 @@ function themeVariables(dark: boolean) {
     activationBkgColor: soft,
     activationBorderColor: brand,
     sequenceNumberColor: bg,
-    labelBackgroundColor: bg,
     stateLabelColor: text,
     altBackground: alt,
     compositeBackground: alt,
@@ -119,7 +125,6 @@ function themeVariables(dark: boolean) {
     taskBkgColor: brandSoft,
     taskBorderColor: brand,
     taskTextColor: text,
-    taskTextLightColor: text,
     taskTextOutsideColor: text,
     taskTextDarkColor: text,
     activeTaskBkgColor: brandSoft,
@@ -134,8 +139,8 @@ function measure() {
   scrollable.value = !!el && el.scrollWidth > el.clientWidth + 1
 }
 
-// Gantt charts size themselves from the page width, not their container:
-// give them the frame's width, with a floor that keeps labels readable.
+// Gantt charts have a fixed width, whatever their container: give them the
+// frame's width, with a floor that keeps labels readable.
 function ganttWidth(): number {
   const el = viewport.value
   const inner = el ? el.clientWidth - 32 : 640
@@ -152,8 +157,13 @@ async function render() {
   if (mine !== generation) return
   const dark = isDark.value
   try {
-    const out = await serialize(async () => {
-      const { default: mermaid } = await import('mermaid')
+    const result = await serialize(async () => {
+      const [{ default: mermaid }, { default: gridLayouts }] = await Promise.all([
+        import('mermaid'),
+        import('@mermaid-js/layout-grid'),
+      ])
+      // Without it, a diagram with `layout: grid` falls back to another layout.
+      mermaid.registerLayoutLoaders(gridLayouts)
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
@@ -167,18 +177,18 @@ async function render() {
         er: { useMaxWidth: false },
         timeline: { useMaxWidth: false },
       })
-      const id = `mermaid-${uid}-${mine}`
-      try {
-        return (await mermaid.render(id, source.value)).svg
-      } finally {
-        // On a syntax error Mermaid leaves its scratch element in <body>.
-        document.getElementById(`d${id}`)?.remove()
-      }
+      return await mermaid.render(`mermaid-${uid}-${mine}`, source.value)
     })
     if (mine !== generation) return
-    svg.value = out
+    svg.value = result.svg
     state.value = 'rendered'
     failure.value = ''
+    // Mermaid draws a diagram even when it ignores a part of it, such as a layout
+    // that is not registered, and says so only here. An error in the console
+    // makes `make docs-check` fail.
+    for (const { code, message } of result.warnings) {
+      console.error(`[mermaid] "${label.value}" rendered with a warning: ${code}: ${message}`)
+    }
   } catch (error) {
     if (mine !== generation) return
     svg.value = ''
