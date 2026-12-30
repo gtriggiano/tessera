@@ -82,6 +82,9 @@ func TestAnalyze(t *testing.T) {
 		// The pattern replaced the literal Expanse of an earlier list, and a
 		// header without Expanse matches it too, with the name of the table.
 		{"Hello from Palo Alto Networks, find out more about our scans in https://docs-cortex.paloaltonetworks.com/r/1/Cortex-Xpanse/Scanning-activity", bot(t, "Cortex Xpanse", "[Xx]panse")},
+		// Two patterns of the list match, of one crawler: both give its name,
+		// so that their order in the list does not change it.
+		{"Mozilla/5.0 (compatible; Linux x86_64; Mail.RU_Bot/2.0; +http://go.mail.ru/help/robots)", bot(t, "Mail.ru Crawler", `mail\.ru`)},
 		// A bot that only the list recognizes.
 		{sqlmap, bot(t, "sqlmap", "sqlmap")},
 		// Bots that only uasurfer recognizes: the name of the table of
@@ -201,7 +204,7 @@ func TestCrawlerDescriptions(t *testing.T) {
 	}
 	other := slices.Clone(agents.Crawlers)
 	other[1].Pattern = "Examplebot"
-	if _, err := readDescriptions(crawlersJSON, other); err == nil || err.Error() != `entry 1 of the JSON of crawler-user-agents has the pattern "Googlebot-Mobile", and agents.Crawlers "Examplebot"` {
+	if _, err := readDescriptions(crawlersJSON, other); err == nil || err.Error() != fmt.Sprintf(`entry 1 of the JSON of crawler-user-agents has the pattern %q, and agents.Crawlers "Examplebot"`, agents.Crawlers[1].Pattern) {
 		t.Errorf("another pattern: %v", err)
 	}
 }
