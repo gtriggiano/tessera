@@ -126,7 +126,8 @@ func (f certificateFiles) read(ctx context.Context, begin time.Time) (*certifica
 }
 
 // readContents reads the content of each file, in the order of paths, with
-// the identity of what it read, until ctx ends.
+// the identity of what it read, until ctx ends. On an error, the identities
+// end with that of the file at fault, zero unless its content is invalid.
 func (f certificateFiles) readContents(ctx context.Context) ([][]byte, []source.Identity, *certificateError) {
 	contents := make([][]byte, len(f.paths))
 	ids := make([]source.Identity, len(f.paths))
@@ -138,7 +139,8 @@ func (f certificateFiles) readContents(ctx context.Context) ([][]byte, []source.
 			if ctx.Err() != nil {
 				problem = "reading the file took too long"
 			}
-			return nil, nil, &certificateError{key: f.keys[i], problem: problem, invalid: errors.As(err, &invalid)}
+			ids[i] = id
+			return nil, ids[:i+1], &certificateError{key: f.keys[i], problem: problem, invalid: errors.As(err, &invalid)}
 		}
 		contents[i], ids[i] = data, id
 	}
@@ -385,9 +387,9 @@ type certificates struct {
 }
 
 // certificateFailure is a check that failed: the identities of the files, as
-// the check described them, when the check started, and the error. content
-// holds the identities, with the sums, of the content that was rejected, or
-// nil when the files could not be read.
+// the check read or last described them, when the check started, and the
+// error. content holds the identities, with the sums, of the content that was
+// rejected, or nil when the files could not be read.
 type certificateFailure struct {
 	ids     []source.Identity
 	read    time.Time
@@ -495,6 +497,17 @@ func (c *certificates) check(ctx context.Context, begin time.Time, ids []source.
 	if err != nil {
 		if ctx.Err() != nil {
 			c.slowUntil.Store(c.now().Add(racyTrust).UnixNano())
+		} else {
+			// The files can have changed since ids: describe them again, as
+			// the next connection does, so that it does not take this
+			// failure for a new one.
+			ids, _ = c.files.stat()
+		}
+		if err.invalid {
+			// The file at fault keeps the identity that was read: the one
+			// described, before or after the read, can be that of a valid
+			// version, which would count as rejected and never be read.
+			copy(ids, read)
 		}
 		return c.failed(ids, begin, err, nil)
 	}
@@ -509,11 +522,11 @@ func (c *certificates) check(ctx context.Context, begin time.Time, ids []source.
 	if f := c.failure; f != nil && f.content != nil && sameContent(read, f.content) {
 		// The content that the last check rejected, which it would reject
 		// again.
-		return c.failed(ids, begin, f.err, read)
+		return c.failed(read, begin, f.err, read)
 	}
 	v, err := c.files.build(contents, read, begin)
 	if err != nil {
-		return c.failed(ids, begin, err, read)
+		return c.failed(read, begin, err, read)
 	}
 	c.clearFailure()
 	c.current.Store(v)

@@ -98,6 +98,7 @@ var proofs = map[string]proof{
 		tests: []string{
 			"app.TestFileSetRefresh",
 			"source.TestRefreshFailures",
+			"source.TestRefreshChangedAfterStat",
 		},
 	},
 	"A set file changes to an invalid value or GeoJSON document, or to more entries than `max_entries`": {
@@ -200,6 +201,7 @@ var proofs = map[string]proof{
 		does: "dcdea621",
 		tests: []string{
 			"app.TestCertificateRotation",
+			"app.TestCertificateChangedAfterStat",
 		},
 	},
 	"The files of `server.tls` change to a valid certificate": {
