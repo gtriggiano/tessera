@@ -491,6 +491,86 @@ func TestCertificateRotation(t *testing.T) {
 	})
 }
 
+// A key that changes between the description of the files and their read fails
+// the check of a connection once: the next connection, which finds it so, does
+// not report the failure again. Another failure, or another version, is
+// reported. The valid version described before the read is not taken for the
+// one that failed: back in place, it is loaded.
+func TestCertificateChangedAfterStat(t *testing.T) {
+	ca, clients := tlstest.NewAuthority(t, "tessera test CA"), tlstest.NewAuthority(t, "tessera test client CA")
+	first, second := ca.Issue(t, tlstest.Leaf{}), ca.Issue(t, tlstest.Leaf{})
+	client := &tls.Config{RootCAs: ca.Pool(), ServerName: "localhost", Certificates: []tls.Certificate{clients.Issue(t, tlstest.Leaf{Client: true}).Certificate()}}
+	dir := t.TempDir()
+	// change puts something in place of the key described.
+	type change struct {
+		name    string
+		put     func(path string) error
+		problem string
+	}
+	write := func(content string, mode os.FileMode) func(string) error {
+		return func(path string) error { return os.WriteFile(path, []byte(content), mode) }
+	}
+	invalid := change{"invalid", write("not a key\n", 0o644), "the file has no PEM private key"}
+	tooLarge := change{"too large", write(strings.Repeat("\n", MaxCertificateFileBytes+1), 0o644), "the file is larger than 1 MiB"}
+	for _, tc := range []change{
+		invalid,
+		tooLarge,
+		// The client CA file, which comes after the key, is written again.
+		{"too large, and another file", func(path string) error {
+			return errors.Join(tooLarge.put(path), os.WriteFile(filepath.Join(filepath.Dir(path), "ca.crt"), clients.PEM, 0o644))
+		}, tooLarge.problem},
+		{"removed", func(string) error { return nil }, "the file does not exist"},
+		{"a directory", func(path string) error { return os.Symlink(dir, path) }, "not a regular file"},
+		{"unreadable", write("", 0), "the file cannot be opened: permission denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "unreadable" && os.Geteuid() <= 0 {
+				t.Skip("root, or a platform without users, opens the file")
+			}
+			f := newTLSFiles(t)
+			f.write(t, first)
+			f.file(t, f.ca, clients.PEM)
+			described := f.key + ".described"
+			changes := make(chan change, 1) // of the next read
+			h := launch(t, baseConfig("allow", f.server(true, "")), Options{certificateHooks: certificateHooks{read: func(context.Context) {
+				select {
+				case c := <-changes:
+					if err := errors.Join(os.Rename(f.key, described), c.put(f.key)); err != nil {
+						t.Error(err)
+					}
+				default:
+				}
+			}}})
+			grpcAddress, _ := h.addresses()
+			serves := func(p *tlstest.Pair) {
+				t.Helper()
+				if got := newConnection(t, grpcAddress, client); got.Cmp(p.Leaf.SerialNumber) != 0 {
+					t.Fatalf("certificate %v, want %v", got, p.Leaf.SerialNumber)
+				}
+			}
+			want := []string{loadedEvent(first)}
+			for _, st := range []struct {
+				change
+				connections int
+			}{{invalid, 2}, {tc, 2}, {tc, 1}} {
+				f.rename(t, second)
+				changes <- st.change
+				for range st.connections {
+					serves(first)
+				}
+				want = append(want, `level=warn msg=certificate_load_failed key=server.tls.key_file error="`+st.problem+`"`)
+				wantEvents(t, certificateEvents(h), want)
+			}
+			// The version described, back before another connection.
+			if err := os.Rename(described, f.key); err != nil {
+				t.Fatal(err)
+			}
+			serves(second)
+			wantEvents(t, certificateEvents(h), append(want, loadedEvent(second)))
+		})
+	}
+}
+
 // testClock is a clock of the tests: base, moved forward by set.
 type testClock struct {
 	base   time.Time

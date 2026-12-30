@@ -446,6 +446,62 @@ func TestRefreshFailures(t *testing.T) {
 	}
 }
 
+// A file removed, or replaced by one that cannot be read, between the stat and
+// the open of a check is one failure: the next checks, whose stat finds it so,
+// do not report it again. Another failure is reported, and a valid version is
+// loaded.
+func TestRefreshChangedAfterStat(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name    string
+		put     func(path string) error // in place of the file removed
+		problem string
+	}{
+		{"removed", func(string) error { return nil }, "the file does not exist"},
+		{"a directory", func(path string) error { return os.Symlink(dir, path) }, "not a regular file"},
+		{"unreadable", func(path string) error { return os.WriteFile(path, nil, 0) }, "the file cannot be opened: permission denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "unreadable" && os.Geteuid() <= 0 {
+				t.Skip("root, or a platform without users, opens the file")
+			}
+			path := filepath.Join(t.TempDir(), "blocked.txt")
+			writeFile(t, path, "198.51.100.0/24\n")
+			set := newFileSet(t, path, 5*time.Millisecond, 0)
+			// Another version than the copy in use: the first check opens it.
+			writeInPlace(t, path, "203.0.113.0/24\n2001:db8::/32\n")
+			var once sync.Once
+			o := &observer{}
+			rs := start([]File[*sets.Set]{set.file}, set.store, o, func(name string) (fs.FileInfo, error) {
+				info, err := os.Stat(name)
+				once.Do(func() {
+					if err := errors.Join(os.Remove(name), tc.put(name)); err != nil {
+						t.Error(err)
+					}
+				})
+				return info, err
+			})
+			t.Cleanup(func() {
+				if err := rs.Stop(context.Background()); err != nil {
+					t.Errorf("Stop: %v", err)
+				}
+			})
+			want := []string{"failed blocked: " + tc.problem}
+			o.waitEvents(t, want...)
+			o.afterNewCheck(t)
+			o.wantEvents(t, want...)
+			replaceFile(t, path, "198.51.100.0/24\n203.0.113.0/24\n192.0.2.0/24\n", 0o644)
+			want = append(want, "failed blocked: line 3 of the file: more entries than max_entries")
+			o.waitEvents(t, want...)
+			replaceFile(t, path, "192.0.2.0/24\n", 0o644)
+			o.waitEvents(t, append(want, "loaded blocked 1")...)
+			if !set.contains("192.0.2.7") {
+				t.Fatal("not the copy of the valid version")
+			}
+		})
+	}
+}
+
 // boomReader reads r, and panics when what it read holds "boom", as a bug of
 // a parser that reads it would.
 type boomReader struct{ r io.Reader }

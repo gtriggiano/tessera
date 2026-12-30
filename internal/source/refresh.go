@@ -372,6 +372,13 @@ func (r *refresher[T]) inspect(ctx context.Context, begin time.Time) outcome[T] 
 	case errors.As(err, &invalid):
 		return outcome[T]{result: Rejected, id: got, racy: unsure, err: invalid.Err}
 	case err != nil:
+		// The file can have changed since the stat: describe it again, as
+		// the next check does, so that it does not take this failure for a
+		// new one.
+		id = Identity{}
+		if info, statErr := r.stat(r.Path); statErr == nil {
+			id = identity(info)
+		}
 		return outcome[T]{result: Failed, id: id, err: err}
 	case got.Sum == r.current.Sum:
 		// The content of the copy in use, in another file, as when a
