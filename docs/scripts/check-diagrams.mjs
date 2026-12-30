@@ -1,11 +1,12 @@
 // Renders every built page in the system Chrome and checks its diagrams. The
-// build cannot catch a broken diagram: Mermaid parses most diagram types only
-// with a DOM, so diagrams are rendered in the browser alone.
+// build cannot catch a broken diagram: theme/Mermaid.vue renders diagrams in
+// the browser alone.
 // For each page except 404.html, in the light and dark color schemes and at a
 // desktop and a mobile viewport, it waits for every diagram to settle, then
-// fails on a diagram that did not render, a console error, an uncaught page
-// error, an HTTP response >= 400, or a page wider than the viewport (a wide
-// diagram must scroll inside its own frame, never widen the page).
+// fails on a diagram that did not render, a console error (a warning of Mermaid
+// is one: theme/Mermaid.vue), an uncaught page error, an HTTP response >= 400,
+// or a page wider than the viewport (a wide diagram must scroll inside its own
+// frame, never widen the page).
 // It serves .vitepress/dist itself under DOCS_BASE, so run it after
 // `vitepress build` with the same DOCS_BASE and DOCS_SITE_ROOT. An archived
 // build (DOCS_BASE below DOCS_SITE_ROOT) asks for versions.json at the site

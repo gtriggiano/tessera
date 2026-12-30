@@ -125,15 +125,6 @@ pre {
   display: inline-block;
   min-width: min-content;
   text-align: initial;
-  /* Mermaid measures labels in a scratch element under <body>; inherit the
-     body's typography here so the rendered labels match those measurements. */
-  font-size: 16px;
-  line-height: 24px;
-}
-
-.vp-doc .mermaid-figure .mermaid-svg p {
-  margin: 0;
-  line-height: inherit;
 }
 
 .mermaid-figure .mermaid-svg svg {

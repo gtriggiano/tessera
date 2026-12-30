@@ -15,17 +15,24 @@ tessera evaluates the rules in the order in which the file lists them. The first
 The flowchart shows what tessera does with each rule.
 
 ```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 15
+---
 flowchart TD
     accTitle: How tessera decides a request
-    accDescr: tessera takes the next rule. When no rule is left, the default action decides. When the condition is false, tessera takes the next rule. When it is true, a rule in enforce mode decides with its action, and a rule in audit mode lets tessera take the next rule. When the condition cannot be evaluated, a deny rule in enforce mode denies, and any other rule lets tessera take the next rule.
+    accDescr: tessera takes the next rule. When no rule is left, the default action decides. When the condition is false, tessera takes the next rule. When it is true, a rule in enforce mode decides with its action, and a rule in audit mode lets tessera take the next rule. When the condition cannot be evaluated, tessera counts the evaluation error in the metrics and reports it in the log. Then a deny rule in enforce mode denies, and any other rule lets tessera take the next rule.
+    %% The order of the arrows keeps the diagram within the width of the page.
     request([Request]) --> next{Another rule?}
     next -- no --> default[The default action decides]
+    mode{enforce or audit?} -- audit --> next
     next -- yes --> condition{Its condition}
     condition -- false --> next
-    condition -- true --> mode{enforce or audit?}
-    mode -- audit --> next
+    condition -- true --> mode
     mode -- enforce --> action[The rule's action decides]
-    condition -- cannot be evaluated --> deny{A deny rule in enforce mode?}
+    condition -- cannot be evaluated --> observed[Evaluation error: counted and logged]
+    observed --> deny{A deny rule in enforce mode?}
     deny -- yes --> denied[Deny]
     deny -- no --> next
 ```
