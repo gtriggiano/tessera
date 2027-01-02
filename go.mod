@@ -6,7 +6,7 @@ require (
 	cel.dev/cel-go v0.33.5
 	github.com/LumenResearch/uasurfer v0.3.1
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
-	github.com/gaissmai/bart v0.31.2
+	github.com/gaissmai/bart v0.31.4
 	github.com/monperrus/crawler-user-agents v1.99.0
 	github.com/oschwald/maxminddb-golang/v2 v2.10.0
 	github.com/prometheus/client_golang v1.25.0
